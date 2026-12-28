@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' https://sdk.scdn.co; frame-src https://*.spotify.com https://*.scdn.co; connect-src https://*.spotify.com https://*.scdn.co wss://*.spotify.com; media-src blob: https://*.scdn.co https://*.spotify.com; worker-src blob:">
+<title>Monify Studio</title>
+<script>
+'use strict';
+const bridge = window.webkit.messageHandlers.studio;
+const emit=(type,values={})=>bridge.postMessage(JSON.stringify({type,...values})).catch(()=>{});
+let player;
+window.onSpotifyWebPlaybackSDKReady=()=>{
+  player = new Spotify.Player({name:'Monify Studio', volume:__VOLUME__,
+    getOAuthToken:callback=>bridge.postMessage('token').then(callback).catch(()=>emit('authentication_error'))});
+  player.addListener('ready',({device_id})=>emit('ready',{device_id}));
+  player.addListener('not_ready',()=>emit('closed'));
+  for(const event of ['initialization_error','authentication_error','account_error','autoplay_failed','playback_error'])
+    player.addListener(event,()=>emit(event));
+  let timer, generation=0;
+  function report(state){
+    ++generation;
+    if(timer)window.clearTimeout(timer);
+    timer=undefined;
+    const t=state?.track_window?.current_track;
+    if(!t){emit('empty');return}
+    emit('state',{item:{type:t.type||'track',id:t.id,name:t.name,artists:t.artists,album:t.album,
+      explicit:t.explicit,duration_ms:state.duration},position:state.position,paused:state.paused,
+      shuffle:state.shuffle,repeat:state.repeat_mode});
+    if(!state.paused && player.getCurrentState){
+      const expected=generation;
+      timer=window.setTimeout(async()=>{
+        try{
+          const current=await player.getCurrentState();
+          if(expected===generation) report(current);
+        }catch{if(expected===generation) emit('playback_error')}
+      },1000);
+    }
+  }
+  player.addListener('player_state_changed',report);
+  player.connect().then(ok=>{if(!ok)emit('initialization_error')}).catch(()=>emit('initialization_error'));
+};
+window.addEventListener('pagehide',()=>player?.disconnect());
+</script>
+<script src="https://sdk.scdn.co/spotify-player.js" onerror="emit('initialization_error')"></script>
+</html>

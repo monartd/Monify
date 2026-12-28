@@ -1,0 +1,455 @@
+use rust_glass::prelude::*;
+
+pub const COLORS: [(&str, &str); 12] = [
+    ("Monify", ""),
+    ("Catppuccin", include_str!("../themes/catppuccin-mocha.css")),
+    ("Deep Sea", include_str!("../themes/deep-sea.css")),
+    ("Dracula", include_str!("../themes/dracula.css")),
+    ("Ember", include_str!("../themes/ember.css")),
+    ("Everforest", include_str!("../themes/everforest.css")),
+    ("Gruvbox", include_str!("../themes/gruvbox.css")),
+    ("Nord", include_str!("../themes/nord.css")),
+    ("Rosé Pine", include_str!("../themes/rose-pine.css")),
+    ("Sakura", include_str!("../themes/sakura.css")),
+    ("Tokyo Night", include_str!("../themes/tokyo-night.css")),
+    ("True Black", include_str!("../themes/true-black.css")),
+];
+fn property<'a>(data: &'a str, token: &str) -> Option<&'a str> {
+    data.lines().map(str::trim).find_map(|s| {
+        s.strip_prefix(token)?
+            .strip_prefix(':')
+            .map(|v| v.trim().trim_end_matches(';'))
+    })
+}
+fn hue(css: &str, key: &str, fallback: u32) -> Color {
+    Color::hex(
+        property(css, key)
+            .and_then(|v| u32::from_str_radix(v.trim_start_matches('#'), 16).ok())
+            .unwrap_or(fallback),
+    )
+}
+#[derive(Clone, Copy)]
+pub struct Skin {
+    pub accent: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub top: Color,
+    pub bottom: Color,
+    pub ink: Color,
+    pub gap: f32,
+    pub side: f32,
+    pub row: f32,
+    pub radius: f32,
+    pub cover: f32,
+    pub width: f32,
+    pub space: f32,
+    pub flat: bool,
+    pub material: Material,
+}
+impl Skin {
+    pub fn custom(mut self, p: [u8; 5]) -> Self {
+        let [clear, blur, bend, shine, round] = p.map(|n| f32::from(n) / 100.);
+        if !self.flat {
+            self.radius = 4. + round * 38.;
+            self.material.blur = blur * 9.;
+            self.material.tint = Some(Color::hex(0x332f41).alpha((1. - clear) * 0.72));
+            self.material.refraction *= bend * 2.;
+            self.material.outer_refraction *= bend * 2.;
+            self.material.dispersion *= bend * 2.;
+            self.material.rim *= shine * 2.;
+            self.material.inner_glow *= shine * 2.;
+            self.material.shadow = 0.03;
+            self.material.dark_range = (0.08, 0.57);
+            self.material.saturation = 1.08;
+        }
+        self
+    }
+    pub fn new(flat: bool, idx: usize) -> Self {
+        let data = if flat {
+            include_str!("../themes/spotify.css")
+        } else {
+            include_str!("../themes/liquid-glass.css")
+        };
+        let number = |k: &str, d| {
+            property(data, k)
+                .and_then(|s| s.trim_end_matches("px").parse().ok())
+                .unwrap_or(d)
+        };
+        let css = COLORS[idx].1;
+        let mut material =
+            Material::REGULAR.tinted(Color::hex(0x1a1627).alpha(number("--glass-tint", 0.22)));
+        material.blur = number("--blur", 28.);
+        material.refraction *= number("--refraction", 1.);
+        material.rim *= number("--edge-light", 1.);
+        Self {
+            accent: hue(css, "--accent", if flat { 0x45e698 } else { 0xc0adff }),
+            text: hue(css, "--text", 0xfaf9ff),
+            muted: hue(css, "--muted", 0xb9b7cb),
+            ink: hue(css, "--ink", 0x1b1033),
+            top: hue(css, "--bg-top", if flat { 0x000000 } else { 0x42424c }),
+            bottom: hue(css, "--bg-bottom", if flat { 0x000000 } else { 0x0c0c16 }),
+            gap: number("--gap", 12.),
+            side: number("--library-width", 304.),
+            row: number("--row-height", 48.),
+            radius: number("--radius", 20.),
+            cover: number("--cover-radius", 12.),
+            width: number("--cover-size", 155.),
+            space: number("--cover-space", 18.),
+            flat,
+            material,
+        }
+    }
+}
+pub struct Canvas<'c> {
+    pub c: &'c mut Context,
+    pub skin: Skin,
+    pub layer: usize,
+    pub clip: Rect,
+    pub mask: u32,
+}
+impl Canvas<'_> {
+    fn painter(&mut self, clip: Rect) -> rust_glass::Painter<'_> {
+        let mut painter = self.c.painter(self.layer, clip);
+        painter.mask = self.mask;
+        painter
+    }
+    pub fn glass(&mut self, r: Rect, corner: f32) {
+        if self.skin.flat {
+            self.fill(r, corner, Color::hex(0x151517));
+            return;
+        }
+        let mut g = Glass::new(r, corner, self.skin.material).darkness(1.);
+        if let Some(p) = self.c.input.pointer.filter(|p| r.contains(*p)) {
+            g = g.glow(p, 0.14)
+        }
+        self.painter(self.clip).glass(&g);
+        self.painter(self.clip)
+            .stroke(r, corner, 0.75, Color::white(0.15));
+    }
+    pub fn fill(&mut self, r: Rect, k: f32, col: Color) {
+        self.painter(self.clip).fill(r, k, col)
+    }
+    pub fn gradient(&mut self, r: Rect, k: f32, a: Color, b: Color) {
+        self.painter(self.clip)
+            .gradient(r, k, a, b, vec2(0.85, 0.45))
+    }
+    pub fn line(&mut self, a: Vec2, b: Vec2, w: f32, col: Color) {
+        self.painter(self.clip).line(a, b, w, col)
+    }
+    pub fn stroke(&mut self, r: Rect, k: f32, col: Color) {
+        self.painter(self.clip).stroke(r, k, 1., col)
+    }
+    pub fn icon(&mut self, r: Rect, size: f32, i: Icon, col: Color) {
+        self.painter(self.clip).icon(r.center(), size, i, col)
+    }
+    pub fn image(&mut self, r: Rect, k: f32, id: ImageId) {
+        self.painter(self.clip)
+            .image(r, k, id, rect(0., 0., 1., 1.), Color::white(1.))
+    }
+    pub fn text(&mut self, r: Rect, s: &str, size: f32, w: Weight, col: Color) {
+        self.raw_text(r, crate::lang::tr(s), size, w, col)
+    }
+    pub fn raw_text(&mut self, r: Rect, s: &str, size: f32, w: Weight, col: Color) {
+        if r.width() <= 1. || !self.clip.intersects(&r) {
+            return;
+        }
+        let style = TextStyle::new(size).weight(w);
+        let mut layout = self.c.text.layout(s, &style);
+        if layout.size.x > r.width() {
+            let mut ix: Vec<_> = s.char_indices().map(|(i, _)| i).take(140).collect();
+            if !ix.is_empty() {
+                while ix.len() > 1 {
+                    let n = ix.len() / 2;
+                    let l = self.c.text.layout(&format!("{}…", &s[..ix[n]]), &style);
+                    if l.size.x <= r.width() {
+                        ix.drain(..n);
+                    } else {
+                        ix.truncate(n);
+                    }
+                }
+                layout = self.c.text.layout(&format!("{}…", &s[..ix[0]]), &style);
+            }
+        }
+        self.painter(self.clip.intersect(r.expand(2.))).text(
+            vec2(r.left(), r.center().y - layout.size.y / 2.),
+            &layout,
+            col,
+        )
+    }
+    pub fn middle(&mut self, r: Rect, s: &str, size: f32, col: Color) {
+        let s = crate::lang::tr(s);
+        let l = self
+            .c
+            .text
+            .layout(s, &TextStyle::new(size).weight(Weight::Semibold));
+        self.painter(self.clip.intersect(r))
+            .text_centered(r, &l, col, 1.);
+    }
+    pub fn hit(&mut self, key: impl std::hash::Hash, r: Rect, drag: bool) -> Response {
+        let id = Id::new(key);
+        if r.intersects(&self.clip) {
+            self.c.focusable(id)
+        }
+        let q = self.c.interact(
+            id,
+            r,
+            self.clip,
+            self.layer,
+            if drag { Sense::Drag } else { Sense::Click },
+        );
+        if self.c.shows_focus(id) {
+            self.stroke(r, 9., self.skin.accent)
+        }
+        q
+    }
+    pub fn tool(&mut self, key: &str, r: Rect, icon: Icon, active: bool) -> bool {
+        let e = self.hit(key, r, false);
+        if e.hovered {
+            self.fill(r, 22., Color::white(if e.held { 0.20 } else { 0.10 }))
+        }
+        self.icon(
+            r,
+            20.,
+            icon,
+            if active {
+                self.skin.accent
+            } else if e.hovered {
+                self.skin.text
+            } else {
+                self.skin.muted
+            },
+        );
+        e.clicked
+    }
+    pub fn button(&mut self, r: Rect, s: &str, bright: bool) -> bool {
+        let q = self.hit((s, r.left().round() as i32), r, false);
+        let p = self.skin;
+        let a = if bright {
+            p.accent
+                .lerp(Color::white(1.), if q.hovered { 0.22 } else { 0. })
+        } else {
+            Color::white(if q.hovered { 0.175 } else { 0.08 })
+        };
+        let k = r.height() * 0.5;
+        self.fill(r, k, a);
+        if !bright {
+            self.stroke(r, k, Color::white(0.13))
+        }
+        self.middle(r, s, 13., if bright { p.ink } else { p.text });
+        q.clicked
+    }
+    pub fn slider(&mut self, key: &str, r: Rect, value: f32) -> Option<f32> {
+        let q = self.hit(key, r, true);
+        let mut v = value.clamp(0., 1.);
+        if (q.held || q.released)
+            && let Some(p) = q.pointer
+        {
+            v = ((p.x - r.left()) / r.width()).clamp(0., 1.)
+        }
+        let bar = rect(r.left(), r.center().y - 2., r.width(), 4.);
+        self.fill(bar, 2., Color::white(0.18));
+        self.fill(
+            rect(bar.left(), bar.top(), v * bar.width(), 4.),
+            2.,
+            if q.hovered || q.held {
+                self.skin.accent
+            } else {
+                Color::white(0.9)
+            },
+        );
+        let width = if q.held { 23. } else { 19. };
+        self.fill(
+            rect(
+                bar.left() + v * bar.width() - width / 2.,
+                bar.center().y - 6.5,
+                width,
+                13.,
+            ),
+            7.,
+            Color::hex(0xf6f6f6),
+        );
+        q.released.then_some(v)
+    }
+    pub fn pill(&mut self, r: Rect, label: &str, selected: bool, gloss: bool) -> bool {
+        let s = self.skin;
+        let q = self.hit(("pill", label), r, false);
+        let k = r.height() / 2.;
+        if gloss {
+            if selected {
+                self.gradient(r, k, Color::hex(0x1388ff), Color::hex(0x0571de));
+                self.stroke(r, k, Color::white(0.27));
+            } else {
+                self.glass(r, k)
+            }
+        } else {
+            self.fill(
+                r,
+                k,
+                if selected {
+                    s.text
+                } else {
+                    Color::white(0.105)
+                },
+            )
+        }
+        if q.hovered {
+            self.fill(r, k, Color::white(0.09))
+        }
+        self.middle(
+            r,
+            label,
+            13.,
+            if selected && !gloss { s.ink } else { s.text },
+        );
+        q.clicked
+    }
+    pub fn words(&mut self, text: &str, size: f32) -> f32 {
+        let text = crate::lang::tr(text);
+        self.c
+            .text
+            .layout(text, &TextStyle::new(size).weight(Weight::Semibold))
+            .size
+            .x
+    }
+    pub fn center(&mut self, r: Rect, text: &str, size: f32, weight: Weight, c: Color) {
+        let text = crate::lang::tr(text);
+        let l = self
+            .c
+            .text
+            .layout(text, &TextStyle::new(size).weight(weight));
+        if l.size.x > r.width() {
+            self.text(r, text, size, weight, c);
+            return;
+        }
+        self.painter(self.clip.intersect(r))
+            .text_centered(r, &l, c, 1.)
+    }
+    pub fn right(&mut self, r: Rect, text: &str, size: f32, c: Color) {
+        let text = crate::lang::tr(text);
+        let width = self
+            .c
+            .text
+            .layout(text, &TextStyle::new(size))
+            .size
+            .x
+            .min(r.width());
+        self.text(
+            rect(r.right() - width - 1., r.top(), width + 1., r.height()),
+            text,
+            size,
+            Weight::Regular,
+            c,
+        )
+    }
+    pub fn play_button(&mut self, id: &str, r: Rect, playing: bool) -> bool {
+        let q = self.hit(id, r, false);
+        let k = r.height() / 2.;
+        let col = if self.skin.flat {
+            self.skin.accent
+        } else {
+            self.skin.accent.lerp(Color::WHITE, 0.38)
+        };
+        self.painter(self.clip)
+            .gradient(r, k, col.lerp(Color::WHITE, 0.76), col, vec2(0.12, 1.));
+        if q.hovered {
+            self.fill(r, k, Color::white(0.25))
+        }
+        self.icon(
+            r,
+            r.height() * 0.59,
+            if playing { Icon::Pause } else { Icon::Play },
+            self.skin.ink,
+        );
+        q.clicked
+    }
+    pub fn note(&mut self, r: Rect, likes: bool) {
+        let (a, b) = if likes {
+            (0x4412e9, 0xbfe9de)
+        } else {
+            (0x504864, 0x1c192c)
+        };
+        self.gradient(r, r.width().min(96.) * 0.15, Color::hex(a), Color::hex(b));
+        self.icon(
+            r,
+            r.width() * 0.42,
+            if likes { Icon::Heart } else { Icon::Music },
+            self.skin.text,
+        )
+    }
+}
+
+// A small fixed texture avoids evaluating the soft pools of light on every frame.
+pub fn backdrop(ctx: &mut Context, skin: Skin, login: bool) -> ImageId {
+    let (w, h) = (256, 160);
+    let mut px = Vec::with_capacity(w * h * 4);
+    for j in 0..h {
+        let y = j as f32 / (h - 1) as f32;
+        for i in 0..w {
+            let x = i as f32 / (w - 1) as f32;
+            let pool = |cx: f32, cy: f32, rx: f32, ry: f32| {
+                (-((x - cx) / rx).powi(2) - ((y - cy) / ry).powi(2)).exp()
+            };
+            let c = if login {
+                let base = Color::hex(0x090911).lerp(Color::hex(0x211c37), (1. - y).powf(1.7));
+                base.lerp(Color::hex(0x523891), 0.71 * pool(0.66, 0.04, 0.45, 0.42))
+            } else {
+                let deep = 1.34 * pool(0.50, 0.39, 0.145, 0.165)
+                    + 1.22 * pool(0.30, 0.595, 0.124, 0.185)
+                    + 1.20 * pool(0.71, 0.60, 0.119, 0.18)
+                    + 0.72 * pool(0.52, 0.53, 0.23, 0.22);
+                skin.top.lerp(
+                    skin.bottom,
+                    (deep.min(1.) + 0.1 * (1. - 2. * y).powi(2)).min(1.0),
+                )
+            };
+            px.extend(c.to_array().map(|v| (v * 255.).round() as u8));
+        }
+    }
+    ctx.add_image(w as u32, h as u32, px)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn css_values() {
+        let g = Skin::new(false, 0);
+        assert_eq!((g.gap, g.row, g.radius, g.side), (12., 48., 20., 304.));
+        assert_eq!(Skin::new(true, 0).side, 320.);
+        for i in 1..COLORS.len() {
+            assert_ne!(Skin::new(false, i).accent.to_hex(), g.accent.to_hex())
+        }
+    }
+}
+
+// Quantize the artwork in a small RGB histogram. Saturation breaks ties with borders.
+pub fn colors(img: &image::RgbaImage) -> (u32, u32) {
+    let mut bins = [(0u32, [0u32; 3]); 512];
+    for p in img.pixels().step_by(5) {
+        let [r, g, b, a] = p.0;
+        if a < 128 {
+            continue;
+        }
+        let bin = &mut bins[((r >> 5) as usize) * 64 + ((g >> 5) as usize) * 8 + (b >> 5) as usize];
+        let weight = 1 + u32::from(r.max(g).max(b) - r.min(g).min(b)) / 10;
+        bin.0 += weight;
+        for i in 0..3 {
+            bin.1[i] += u32::from(p[i]) * weight
+        }
+    }
+    bins.sort_unstable_by_key(|b| std::cmp::Reverse(b.0));
+    let mean = |(n, sum): (u32, [u32; 3])| sum.map(|v| v / n.max(1));
+    let a = mean(bins[0]);
+    let b = bins
+        .iter()
+        .take_while(|v| v.0 > bins[0].0 / 6)
+        .copied()
+        .map(mean)
+        .find(|v| (0..3).map(|k| a[k].abs_diff(v[k])).sum::<u32>() > 135)
+        .unwrap_or(a);
+    let tint = |v: [u32; 3], max: u32| {
+        v.into_iter().fold(0, |n, c| {
+            (n << 8) + (c * max / v.into_iter().max().unwrap().max(60) + 6)
+        })
+    };
+    (tint(a, 73), tint(b, 37))
+}
