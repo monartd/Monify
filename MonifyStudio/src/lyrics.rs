@@ -2,11 +2,63 @@ use super::*;
 #[derive(Default)]
 pub struct Lyrics {
     path: Option<PathBuf>,
-    rows: Vec<(u64, String)>,
+    rows: Vec<Row>,
     timed: bool,
     readings: HashMap<(usize, bool), String>,
     japanese: bool,
 }
+struct Row {
+    time: u64,
+    text: String,
+    east: bool,
+    // Height from the first line through this one, in em, with readings enabled.
+    kana_bottom: f32,
+}
+
+impl Lyrics {
+    fn load(path: PathBuf, rows: Vec<(u64, String)>, timed: bool) -> Self {
+        let mut japanese = false;
+        let mut extra = 0;
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, (time, text))| {
+                let mut east = false;
+                for c in text.chars() {
+                    japanese |= matches!(c, 'ぁ'..='ヿ');
+                    east |= matches!(c, 'ぁ'..='ヿ' | '一'..='鿿' | '가'..='힣');
+                    if east && japanese {
+                        break;
+                    }
+                }
+                extra += usize::from(east);
+                Row {
+                    time,
+                    text,
+                    east,
+                    kana_bottom: (i + 1) as f32 * 1.65 + extra as f32 * 0.65,
+                }
+            })
+            .collect();
+        Self {
+            path: Some(path),
+            rows,
+            timed,
+            japanese,
+            readings: Default::default(),
+        }
+    }
+
+    fn first_visible(&self, offset: f32, size: f32, kana: bool) -> usize {
+        if kana {
+            self.rows
+                .partition_point(|r| r.kana_bottom * size <= offset)
+        } else {
+            ((offset / (size * 1.65)) as usize).min(self.rows.len())
+        }
+    }
+}
+
 fn parse(text: &str) -> Vec<(u64, String)> {
     let mut rows = Vec::new();
     for line in text.lines() {
@@ -65,15 +117,7 @@ impl Studio {
                 }
             })
             .unwrap_or_default();
-            self.lyrics = Lyrics {
-                path: Some(path.clone()),
-                japanese: rows
-                    .iter()
-                    .any(|(_, line)| line.chars().any(|c| matches!(c, 'ぁ'..='ヿ'))),
-                readings: Default::default(),
-                rows,
-                timed,
-            };
+            self.lyrics = Lyrics::load(path.clone(), rows, timed);
         }
         u.text(
             rect(b.left(), y, b.width(), 39.),
@@ -97,24 +141,34 @@ impl Studio {
         let active = self
             .lyrics
             .rows
-            .partition_point(|r| r.0 <= ms)
+            .partition_point(|r| r.time <= ms)
             .checked_sub(1);
         let size = [17., 23., 30.][self.prefs.lyric_size];
-        for (i, (time, text)) in self.lyrics.rows.iter().enumerate() {
-            let east = text
-                .chars()
-                .any(|c| matches!(c,'ぁ'..='ヿ'|'一'..='鿿'|'가'..='힣'));
-            let kana = east && self.prefs.kana && self.lyrics.japanese && !self.prefs.latin;
-            if kana {
-                y += size * 0.65
+        let kana_enabled = self.prefs.kana && self.lyrics.japanese && !self.prefs.latin;
+        let height = size * 1.65;
+        let bottom = |i: usize, row: &Row| {
+            y + if kana_enabled {
+                row.kana_bottom * size
+            } else {
+                (i + 1) as f32 * height
             }
-            let a = rect(b.left(), y, b.width(), size * 1.65);
-            y += a.height();
+        };
+        let start = self
+            .lyrics
+            .first_visible(u.clip.top() - y, size, kana_enabled);
+        for (i, row) in self.lyrics.rows.iter().enumerate().skip(start) {
+            let top = bottom(i, row) - height;
+            if top >= u.clip.bottom() {
+                break;
+            }
+            let a = rect(b.left(), top, b.width(), height);
             if !a.intersects(&u.clip) {
                 continue;
             }
-            let mut text = text.as_str();
-            if east && (kana || self.prefs.latin) {
+            let kana = row.east && kana_enabled;
+            let time = row.time;
+            let mut text = row.text.as_str();
+            if row.east && (kana || self.prefs.latin) {
                 let reading = self.lyrics.readings.entry((i, kana)).or_insert_with(|| {
                     mac::reading(text, self.lyrics.japanese, kana).unwrap_or_else(|| text.into())
                 });
@@ -134,7 +188,7 @@ impl Studio {
                 && u.hit(("verse", i), a, false).clicked
                 && let Some(p) = &self.deck.player
             {
-                let _ = p.seek_ms(*time);
+                let _ = p.seek_ms(time);
                 self.deck.apply(&self.prefs)
             }
             let current = self.lyrics.timed && Some(i) == active;
@@ -152,9 +206,9 @@ impl Studio {
                 },
             );
             if current && self.prefs.highlight != 1 {
-                let end = self.lyrics.rows.get(i + 1).map_or(time + 4000, |v| v.0);
-                let fraction = (ms.saturating_sub(*time) as f32
-                    / end.saturating_sub(*time).max(1) as f32)
+                let end = self.lyrics.rows.get(i + 1).map_or(time + 4000, |v| v.time);
+                let fraction = (ms.saturating_sub(time) as f32
+                    / end.saturating_sub(time).max(1) as f32)
                     .min(1.);
                 let covered = if self.prefs.highlight == 0 {
                     let n = (text.split_whitespace().count() as f32 * fraction) as usize;
@@ -179,11 +233,38 @@ impl Studio {
                 u.clip = clip;
             }
         }
-        y
+        let last = self.lyrics.rows.len() - 1;
+        bottom(last, &self.lyrics.rows[last])
     }
 }
 #[cfg(test)]
 #[test]
 fn stamps() {
     assert_eq!(parse("[00:09.5][00:02.25]abc")[0], (2250, "abc".into()))
+}
+
+#[cfg(test)]
+#[test]
+fn clipped_rows_keep_full_height_with_and_without_kana() {
+    let lyrics = Lyrics::load(
+        PathBuf::new(),
+        ["Hi", "夜", "Mix", "ゆめ"]
+            .into_iter()
+            .map(|s| (0, s.to_owned()))
+            .collect(),
+        false,
+    );
+    assert!(lyrics.japanese);
+    assert_eq!(
+        lyrics.rows.iter().map(|r| r.east).collect::<Vec<_>>(),
+        [false, true, false, true]
+    );
+    for size in [17., 23., 30.] {
+        assert_eq!(lyrics.first_visible(-1., size, true), 0);
+        assert_eq!(lyrics.first_visible(3.7 * size, size, true), 1);
+        assert_eq!(lyrics.first_visible(3.7 * size, size, false), 2);
+        assert_eq!(lyrics.first_visible(7.7 * size, size, true), 3);
+        assert_eq!(lyrics.first_visible(8. * size, size, true), 4);
+        assert_eq!(lyrics.first_visible(7. * size, size, false), 4);
+    }
 }

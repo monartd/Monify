@@ -1,4 +1,4 @@
-// Spotify OAuth, catalog and playback controls. WebKit owns the SDK and all streamed audio.
+// Spotify OAuth, catalog and playback controls. The official SDK owns streamed audio.
 use crate::model::{Bus, Device, Event, Feed, Item, Kind, Source};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Url, blocking::Client};
@@ -23,8 +23,8 @@ pub const REDIRECT: &str = "http://127.0.0.1:43851/callback";
 const ORIGIN: &str = "http://127.0.0.1:43851";
 const API: &str = "https://api.spotify.com/v1";
 const SEARCH_LIMIT: usize = 1000;
-const SCOPES: &str = "streaming user-read-private user-read-playback-state user-modify-playback-state user-library-read user-library-modify user-top-read playlist-read-private playlist-read-collaborative user-read-recently-played";
-fn random() -> String {
+const SCOPES: &str = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state user-library-read user-library-modify user-top-read playlist-read-private playlist-read-collaborative user-read-recently-played";
+pub(crate) fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 fn id(s: &str) -> bool {
@@ -264,6 +264,7 @@ pub fn link(term: &str) -> Option<Source> {
 pub enum Action {
     Read(Feed, usize),
     Token(u64),
+    BrowserToken(mpsc::SyncSender<String>),
     Profile,
     Devices,
     State,
@@ -285,7 +286,7 @@ pub enum Action {
 pub type Handle = mpsc::Sender<Action>;
 const SERVICE: &str = "app.kidrosse.monify.studio.spotify";
 const NETWORK: &str = "Spotify’a ulaşılamadı. İnternet bağlantını kontrol et.";
-const EXPIRED: &str = "Spotify izninin süresi doldu. Tekrar giriş yap.";
+pub const EXPIRED: &str = "Spotify izninin süresi doldu. Tekrar giriş yap.";
 const STORE_ERROR: &str =
     "Oturum Anahtar Zinciri’ne kaydedilemedi. Yeniden açtığında giriş gerekebilir.";
 fn saved() -> Result<Option<String>, String> {
@@ -308,6 +309,7 @@ struct Token {
     access: String,
     refresh: String,
     expiry: Instant,
+    missing_scope: bool,
 }
 fn decoded(v: &Value, prior: &str) -> Result<Token, String> {
     if v["error"] == "invalid_grant" {
@@ -327,6 +329,18 @@ fn decoded(v: &Value, prior: &str) -> Result<Token, String> {
         access,
         refresh,
         expiry: Instant::now() + Duration::from_secs(ttl),
+        // A refresh response can omit unchanged scopes. Never invalidate a working
+        // session just because the original login predates SDK email permission.
+        missing_scope: v["scope"].as_str().is_some_and(|scopes| {
+            [
+                "streaming",
+                "user-read-private",
+                "user-read-email",
+                "user-modify-playback-state",
+            ]
+            .iter()
+            .any(|needed| !scopes.split_whitespace().any(|s| s == *needed))
+        }),
     })
 }
 fn exchange(c: &Client, params: &[(&str, &str)], prior: &str) -> Result<Token, String> {
@@ -485,9 +499,6 @@ fn devices(v: &Value) -> Vec<Device> {
                 id: key,
                 name: text(&d["name"]),
                 active: d["is_active"] == true,
-                computer: d["type"]
-                    .as_str()
-                    .is_some_and(|v| v.eq_ignore_ascii_case("computer")),
             })
         })
         .collect()
@@ -509,6 +520,10 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
         }
         Action::Token(key) => {
             b.send(Event::SdkToken(*key, auth.to_owned()));
+            return Ok(());
+        }
+        Action::BrowserToken(reply) => {
+            let _ = reply.try_send(auth.to_owned());
             return Ok(());
         }
         Action::Profile => {
@@ -612,7 +627,7 @@ fn code(path: &str, state: &str) -> Option<String> {
         .find(|(k, v)| k == "code" && !v.is_empty())
         .map(|(_, v)| v.into_owned())
 }
-fn reply(r: Request, status: u16, body: &str) {
+pub(crate) fn reply(r: Request, status: u16, body: &str) {
     let kind = if r.method() == &Method::Get {
         "text/html; charset=utf-8"
     } else {
@@ -624,6 +639,7 @@ fn reply(r: Request, status: u16, body: &str) {
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
         ("X-Frame-Options", "DENY"),
+        ("Content-Security-Policy", "frame-ancestors 'none'"),
         ("Referrer-Policy", "no-referrer"),
         ("Cross-Origin-Resource-Policy", "same-origin"),
     ] {
@@ -632,7 +648,7 @@ fn reply(r: Request, status: u16, body: &str) {
 
     let _ = r.respond(result);
 }
-fn has(r: &Request, k: &'static str, v: &str) -> bool {
+pub(crate) fn has(r: &Request, k: &'static str, v: &str) -> bool {
     let mut h = r.headers().iter().filter(|h| h.field.equiv(k));
     h.next().is_some_and(|h| h.value.as_str() == v) && h.next().is_none()
 }
@@ -740,7 +756,24 @@ fn next_action(rx: &mpsc::Receiver<Action>, pending: &mut VecDeque<Action>) -> O
     let priority = pending
         .iter()
         .position(|a| matches!(a, Action::Close | Action::Logout))
-        .or_else(|| pending.iter().position(|a| matches!(a, Action::Token(_))));
+        .or_else(|| {
+            pending
+                .iter()
+                .position(|a| matches!(a, Action::Token(_) | Action::BrowserToken(_)))
+        })
+        // Keep transport commands and their target in order, ahead of catalog reads.
+        .or_else(|| {
+            pending.iter().position(|a| {
+                !matches!(
+                    a,
+                    Action::Read(..)
+                        | Action::Profile
+                        | Action::Saved(..)
+                        | Action::Devices
+                        | Action::State
+                )
+            })
+        });
     pending.remove(priority.unwrap_or(0))
 }
 fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), String> {
@@ -755,7 +788,9 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
         remember(&t, "", b);
         t
     };
-    b.send(Event::SignedIn);
+    b.send(Event::SignedIn {
+        missing_scope: token.missing_scope,
+    });
     let mut device = String::new();
     let mut pending = VecDeque::new();
     while let Some(action) = next_action(&rx, &mut pending) {
@@ -789,7 +824,16 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
             match action {
                 Action::Read(f, _) => b.send(Event::Failed(f, e)),
                 Action::Token(k) => b.send(Event::SdkToken(k, String::new())),
-                Action::Play(_) | Action::Resume => b.send(Event::PlaybackFailed(e)),
+                Action::BrowserToken(_) => (), // Dropping the reply closes the receiver.
+                Action::Play(_) | Action::Resume => b.send(Event::PlaybackFailed {
+                    device: device.clone(),
+                    uri: if let Action::Play(ids) = action {
+                        ids.into_iter().next()
+                    } else {
+                        None
+                    },
+                    error: e,
+                }),
                 Action::State | Action::Profile => (),
                 _ => b.send(Event::Error(e)),
             }
@@ -954,15 +998,15 @@ mod tests {
         ));
         assert!(matches!(
             next_action(&rx, &mut pending),
-            Some(Action::Profile)
-        ));
-        assert!(matches!(
-            next_action(&rx, &mut pending),
             Some(Action::Target(_))
         ));
         assert!(matches!(
             next_action(&rx, &mut pending),
             Some(Action::Resume)
+        ));
+        assert!(matches!(
+            next_action(&rx, &mut pending),
+            Some(Action::Profile)
         ));
         tx.send(Action::Devices).unwrap();
         tx.send(Action::Logout).unwrap();
@@ -970,6 +1014,28 @@ mod tests {
             next_action(&rx, &mut pending),
             Some(Action::Logout)
         ));
+    }
+    #[test]
+    fn sdk_scopes_are_requested_without_discarding_old_sessions() {
+        let auth = Url::parse(&authorize_url("state", "verifier")).unwrap();
+        let scopes = auth.query_pairs().find(|(k, _)| k == "scope").unwrap().1;
+        for name in [
+            "streaming",
+            "user-read-email",
+            "user-read-private",
+            "user-modify-playback-state",
+        ] {
+            assert!(scopes.split_whitespace().any(|s| s == name));
+        }
+        for (scope, missing) in [
+            (json!(SCOPES), false),
+            (Value::Null, false),
+            (json!("streaming user-read-private"), true),
+        ] {
+            let t = decoded(&json!({"access_token":"ok","scope":scope}), "prior").unwrap();
+            assert_eq!(t.missing_scope, missing);
+            assert_eq!(t.refresh, "prior");
+        }
     }
     #[test]
     fn refresh_keeps_or_rotates_only_with_valid_response() {

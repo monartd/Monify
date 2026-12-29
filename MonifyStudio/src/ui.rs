@@ -1,6 +1,63 @@
 use super::*;
 use Weight::{Bold, Regular};
 use rust_glass::input::Key;
+pub(super) struct SidebarOrder {
+    logged: bool,
+    count: usize,
+    sorted: bool,
+    filter: String,
+    rows: library::Rows,
+}
+
+impl Studio {
+    fn sidebar_rows(&mut self, compact: bool) -> library::Rows {
+        let filter = if compact {
+            ""
+        } else {
+            self.list_filter.as_deref().unwrap_or("")
+        };
+        let sorted = self.prefs.sort_library;
+        let page = if self.logged {
+            Page::Spotify(Feed::Lists)
+        } else {
+            Page::Local
+        };
+        if !sorted && filter.is_empty() {
+            return library::Rows::natural(self, page);
+        }
+        let items = if self.logged {
+            self.feed_items(&Feed::Lists)
+        } else {
+            &self.local
+        };
+        let count = items.len();
+        if let Some(cache) = &self.sidebar_order
+            && cache.logged == self.logged
+            && cache.sorted == sorted
+            && cache.count == count
+            && cache.filter == filter
+        {
+            return cache.rows.clone();
+        }
+        let term = filter.to_lowercase();
+        let mut indices: Vec<_> = (0..count)
+            .filter(|&i| term.is_empty() || items[i].title.to_lowercase().contains(&term))
+            .collect();
+        if sorted {
+            indices.sort_by_cached_key(|&i| items[i].title.to_lowercase());
+        }
+        let rows = library::Rows::indexed(page, indices);
+        self.sidebar_order = Some(SidebarOrder {
+            logged: self.logged,
+            sorted,
+            count,
+            filter: filter.to_owned(),
+            rows: rows.clone(),
+        });
+        rows
+    }
+}
+
 fn time(ms: u64) -> String {
     format!("{}:{:02}", ms / 60000, (ms / 1000) % 60)
 }
@@ -175,7 +232,7 @@ impl Studio {
             }
         }
         if !self.prefs.reduce {
-            u.c.request_repaint_after(Duration::from_millis(85));
+            u.c.request_repaint_after(Duration::from_millis(33));
         }
         let row = |offset: f32, h: f32| rect(r.left() + 28., y + offset - h / 2., 458., h);
         let waiting = self.session.is_some();
@@ -199,7 +256,7 @@ impl Studio {
                     "Spotify’da Monify’ın erişimini onayla."
                 }
             } else {
-                "Bu cihazda müzik dinlemek için giriş yap."
+                "Spotify Premium ile doğrudan bu Mac’te dinle."
             },
             13.3,
             Regular,
@@ -210,8 +267,12 @@ impl Studio {
         } else if waiting {
             let elapsed = self
                 .login_started
-                .map_or(0, |start| start.elapsed().as_secs());
-            let left = spotify::LOGIN_SECS.saturating_sub(elapsed);
+                .map_or(Duration::ZERO, |start| start.elapsed());
+            let left = spotify::LOGIN_SECS.saturating_sub(elapsed.as_secs());
+            if self.prefs.reduce && left > 0 {
+                let next_tick = Duration::from_secs(elapsed.as_secs() + 1);
+                u.c.request_repaint_after(next_tick - elapsed);
+            }
             let counter = rect(cx - 152., y + 169.5, 304., 65.);
             u.gradient(counter, 22., Color::white(0.135), Color::white(0.063));
             u.stroke(counter, 22., Color::white(0.15));
@@ -266,11 +327,22 @@ impl Studio {
                 }
             }
         } else {
-            u.center(row(214., 33.), "Tarayıcıdan giriş yap", 17., Bold, s.text);
+            let retry = self.retry_restore;
+            u.center(
+                row(214., 33.),
+                if retry {
+                    "Kayıtlı oturum açılamadı"
+                } else {
+                    "Spotify erişimini bir kez onayla"
+                },
+                17.,
+                Bold,
+                s.text,
+            );
             u.center(
                 row(247., 26.),
                 if self.login_error.is_empty() {
-                    "Monify bir sonraki açılışta hesabını hatırlar."
+                    "Tarayıcıda onay verdikten sonra Monify oturumunu bu Mac’te saklar."
                 } else {
                     &self.login_error
                 },
@@ -278,7 +350,16 @@ impl Studio {
                 Regular,
                 s.muted,
             );
-            let secondary = rect(cx - 76., y + 273., 152., 33.);
+            let secondary = if retry {
+                let authorize = rect(cx - 17., y + 273., 205., 33.);
+                if u.button(authorize, "Spotify ile giriş yap", false) {
+                    self.sign_in(false);
+                    u.c.request_repaint();
+                }
+                rect(cx - 188., y + 273., 159., 33.)
+            } else {
+                rect(cx - 76., y + 273., 152., 33.)
+            };
             let alt = u.hit("local-only", secondary, false);
             u.fill(
                 secondary,
@@ -303,9 +384,19 @@ impl Studio {
                     Color::BLUE
                 },
             );
-            u.center(primary, "Spotify ile giriş yap", 16., Bold, s.text);
+            u.center(
+                primary,
+                if retry {
+                    "Tekrar dene"
+                } else {
+                    "Spotify ile giriş yap"
+                },
+                16.,
+                Bold,
+                s.text,
+            );
             if q.clicked || u.c.input.take_key(Key::Enter) {
-                self.sign_in(false);
+                self.sign_in(retry);
                 u.c.request_repaint()
             }
         }
@@ -347,15 +438,13 @@ impl Studio {
                     && matches!(self.page, Page::Spotify(Feed::Search(..) | Feed::Lookup(_))))
                 || (i == 5 && self.page == Page::Fx);
             let q = u.hit(("nav", i), row, false);
-            if active || q.hovered {
+            let selected = u.motion(("nav-selected", i), row, f32::from(active), Tuning::SNAP);
+            let hover = u.motion(("nav-hover", i), row, f32::from(q.hovered), Tuning::SNAP);
+            if selected > 0. || hover > 0. {
                 u.fill(
                     row,
                     19.,
-                    if active {
-                        s.accent.alpha(0.16)
-                    } else {
-                        Color::white(0.07)
-                    },
+                    Color::white(0.07 * hover).lerp(s.accent.alpha(0.16), selected),
                 )
             }
             let spot = if compact {
@@ -497,20 +586,9 @@ impl Studio {
             top += 47.
         }
         let clip = rect(x + 7., top, w - 14., r.bottom() - top - 49.);
-        let mut list = if self.logged {
-            self.items(&Feed::Lists)
-        } else {
-            self.local.clone()
-        };
-        if !compact && let Some(q) = &self.list_filter {
-            let term = q.to_lowercase();
-            list.retain(|i| i.title.to_lowercase().contains(&term))
-        }
-        if self.prefs.sort_library {
-            list.sort_by_cached_key(|t| t.title.to_lowercase())
-        }
+        let list = self.sidebar_rows(compact);
         let stride = if compact { 52. } else { 44.25 };
-        let total = list.len() as f32 * stride;
+        let total = list.len as f32 * stride;
         self.side_scroll = (self.side_scroll
             - u.c.scroll_area(Id::new("library-scroll"), clip, u.layer).y)
             .clamp(0., (total - clip.height()).max(0.));
@@ -529,17 +607,15 @@ impl Studio {
                 },
             );
         }
-        for (i, t) in list
-            .iter()
-            .enumerate()
-            .skip((self.side_scroll / stride) as usize)
-        {
+        for i in (self.side_scroll / stride) as usize..list.len {
             let yy = top + i as f32 * stride - self.side_scroll;
             if yy > clip.bottom() {
                 break;
             }
             let a = rect(clip.left(), yy, clip.width(), stride);
             let q = u.hit(("library", i), a, false);
+            let image = list.cover(self, i);
+            let t = list.item(self, i);
             let on = matches!(&self.page,Page::Spotify(Feed::Collection(key)) if *key==t.source);
             if q.hovered || on {
                 u.fill(a, 10., Color::white(if on { 0.12 } else { 0.07 }))
@@ -549,7 +625,7 @@ impl Studio {
             } else {
                 rect(x + 15., yy + 5., 34.5, 34.5)
             };
-            self.art(u, t, cover);
+            Self::paint_art(u, t, cover, image);
             if !compact {
                 u.raw_text(
                     rect(x + 59., yy + 4., w - 74., 19.),
@@ -579,7 +655,7 @@ impl Studio {
                 )
             }
             if q.clicked {
-                self.select(t.clone(), &list)
+                list.select(self, i)
             }
         }
         u.mask = old_mask;
@@ -743,6 +819,9 @@ impl Studio {
         if !r.intersects(&u.clip) {
             return;
         }
+        Self::paint_art(u, t, r, self.cover(t));
+    }
+    pub(super) fn paint_art(u: &mut Canvas, t: &Item, r: Rect, image: Option<ImageId>) {
         let radius = if matches!(
             t.source,
             Source::Artist(_) | Source::User(_) | Source::Profile
@@ -753,7 +832,7 @@ impl Studio {
         } else {
             u.skin.cover
         };
-        if let Some(image) = self.cover(t) {
+        if let Some(image) = image {
             u.image(r, radius, image)
         } else {
             u.gradient(r, radius, Color::hex(0x46405e), Color::hex(0x201e32));
@@ -789,6 +868,7 @@ impl Studio {
     pub(super) fn heart(&mut self, t: &Item) {
         let on = self.favorite(t);
         if let Source::File(p) = &t.source {
+            self.library_cache.clear();
             if on {
                 self.prefs.favorites.retain(|f| f != p)
             } else {
@@ -829,17 +909,19 @@ impl Studio {
             );
             let heart = rect(x + space + 3., cy - 17., 34., 34.);
             let like = u.hit("favorite", heart, false);
+            let saved = self.favorite(&t);
+            let amount = u.motion(("heart", &t.source), heart, f32::from(saved), Tuning::PRESS);
+            let pulse = if self.prefs.reduce {
+                0.
+            } else {
+                (amount - f32::from(saved)).abs()
+            };
+            let color = if like.hovered { s.text } else { s.muted };
             u.icon(
                 heart,
-                17.,
+                17. + 5. * pulse,
                 Icon::Heart,
-                if self.favorite(&t) {
-                    Color::hex(0xff83ac)
-                } else if like.hovered {
-                    s.text
-                } else {
-                    s.muted
-                },
+                color.lerp(Color::hex(0xff83ac), amount.clamp(0., 1.)),
             );
             if like.clicked {
                 self.heart(&t)

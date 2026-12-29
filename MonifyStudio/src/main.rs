@@ -1,4 +1,4 @@
-mod desktop;
+mod browser;
 mod equalizer;
 mod friends;
 mod keys;
@@ -7,6 +7,7 @@ mod library;
 mod lyrics;
 mod mac;
 mod model;
+mod playback;
 mod preferences;
 mod preview;
 mod spotify;
@@ -26,7 +27,7 @@ use std::{
 };
 use style::{Canvas, Skin};
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(PartialEq, Eq, Clone, Debug, Hash)]
 enum Page {
     Home,
     Browse,
@@ -49,6 +50,7 @@ struct Results {
     busy: bool,
     error: String,
 }
+type Background = ((usize, Option<(u32, u32)>), bool, ImageId);
 struct Studio {
     prefs: Prefs,
     deck: Deck,
@@ -57,6 +59,8 @@ struct Studio {
     future: Vec<Page>,
     scroll: f32,
     side_scroll: f32,
+    library_cache: library::LibraryCache,
+    sidebar_order: Option<ui::SidebarOrder>,
     local: Vec<Item>,
     feeds: HashMap<Feed, Results>,
     names: HashMap<Source, Item>,
@@ -71,7 +75,12 @@ struct Studio {
     login_error: String,
     device_id: Option<String>,
     remote: Option<Device>,
-    desktop: desktop::Desktop,
+    // Keep the selection but suspend its timeout while the user grants autoplay.
+    awaiting: Option<(Source, Option<Instant>)>,
+    browser: Option<browser::Browser>,
+    retry_restore: bool,
+    reauthorize: bool,
+    missing_scope: bool,
     devices: Vec<Device>,
     next_sync: Option<Instant>,
     starting: Option<Instant>,
@@ -83,7 +92,10 @@ struct Studio {
     list_filter: Option<String>,
     sort: usize,
     home_tab: usize,
-    background: Option<((usize, Option<(u32, u32)>), bool, ImageId)>,
+    background: Option<Background>,
+    fading: Option<(ImageId, f64)>,
+    cache_bytes: usize,
+    checked_audio: Option<Instant>,
     colors: HashMap<Source, (u32, u32)>,
     sizes: HashMap<Source, usize>,
     friends: friends::Panel,
@@ -97,6 +109,7 @@ struct Studio {
     images: Option<SyncSender<Item>>,
 
     save_at: Option<Instant>,
+    response: Option<equalizer::ResponseCurve>,
     spectrum: rustify_audio::Spectrum,
     levels: [f32; 40],
     pending_local: Option<(Item, usize, Instant)>,
@@ -155,7 +168,10 @@ fn image_worker(bus: Bus) -> SyncSender<Item> {
                 dec.limits(lim);
                 Some(dec.decode().ok()?.thumbnail(360, 360).to_rgba8())
             };
-            let cover = read();
+            let cover = read().map(|image| CoverData {
+                colors: style::colors(&image),
+                image,
+            });
             bus.send(Event::Cover(item.source, cover));
         }
     });
@@ -172,6 +188,8 @@ impl Studio {
             future: vec![],
             scroll: 0.,
             side_scroll: 0.,
+            library_cache: Default::default(),
+            sidebar_order: None,
             local: vec![],
             feeds: HashMap::new(),
             names: HashMap::new(),
@@ -186,7 +204,11 @@ impl Studio {
             login_error: String::new(),
             device_id: None,
             remote: None,
-            desktop: Default::default(),
+            awaiting: None,
+            browser: None,
+            retry_restore: false,
+            reauthorize: false,
+            missing_scope: false,
             devices: vec![],
             next_sync: None,
             starting: None,
@@ -199,6 +221,9 @@ impl Studio {
             sort: 0,
             home_tab: 0,
             background: None,
+            fading: None,
+            cache_bytes: 0,
+            checked_audio: None,
             colors: Default::default(),
             sizes: Default::default(),
             friends: Default::default(),
@@ -212,6 +237,7 @@ impl Studio {
             images: None,
 
             save_at: None,
+            response: None,
             spectrum: Default::default(),
             levels: [0.; 40],
             pending_local: None,
@@ -227,118 +253,25 @@ impl Studio {
         if self.session.is_some() {
             return;
         }
+        self.retry_restore = false;
         self.restoring = restore;
         self.login_started = (!restore).then(Instant::now);
         self.prefs.guest = false;
         self.login_error.clear();
         self.session = Some(spotify::connect(self.bus.clone(), restore));
     }
-    fn start_player(&mut self) {
-        self.ready = false;
-        self.device_id = None;
-        self.player_error = None;
-        self.starting = Some(Instant::now());
-        if self.bus.1.is_some() {
-            mac::start(self.bus.clone(), self.prefs.level)
-        }
-    }
-    fn choose_device(&mut self, d: Option<Device>) {
-        self.desktop.finding = None;
-        self.desktop.retry = None;
-        self.desktop.awaiting = None;
-        self.desktop.preferred = false;
-        self.player_error = None;
-        self.remote = d;
-        self.next_sync = None;
-        if let Some(remote) = &self.remote {
-            self.action(Action::Target(remote.id.clone()));
-            self.ready = true;
-            self.next_sync = Some(Instant::now())
-        } else if let Some(key) = &self.device_id {
-            self.action(Action::Target(key.clone()));
-            self.ready = true;
-        } else {
-            self.start_player()
-        }
-        if self.ready
-            && let Some(i) = self.pending_play.take()
-        {
-            self.play(i)
-        }
-    }
-    fn sdk(&mut self, v: serde_json::Value) {
-        if !self.logged {
-            return;
-        }
-        match v["type"].as_str().unwrap_or_default() {
-            "ready" => {
-                let Some(key) = v["device_id"].as_str().filter(|k| !k.is_empty()) else {
-                    return;
-                };
-                self.device_id = Some(key.into());
-                self.starting = None;
-                self.player_error = None;
-                if self.remote.is_none() && !self.desktop.preferred {
-                    self.choose_device(None)
-                }
-            }
-            "state" if self.remote.is_none() && !self.desktop.preferred => {
-                if let Some(t) = spotify::parse(&v) {
-                    self.deck.shuffle = v["shuffle"].as_bool().unwrap_or(false);
-                    self.deck.repeat = v["repeat"].as_u64().unwrap_or(0) as usize % 3;
-                    self.bus.send(Event::Playing(
-                        t,
-                        v["paused"].as_bool().unwrap_or(true),
-                        v["position"].as_u64().unwrap_or(0),
-                    ))
-                }
-            }
-            "empty" if self.remote.is_none() && !self.desktop.preferred => {
-                if self.deck.online() {
-                    self.deck.stop()
-                }
-            }
-            "playback_error" | "autoplay_failed"
-                if self.remote.is_none() && !self.desktop.preferred =>
-            {
-                self.deck.paused = true;
-                self.desktop.awaiting = None;
-                self.notice = Some("Spotify bu parçayı başlatamadı.".into())
-            }
-            error @ ("initialization_error"
-            | "authentication_error"
-            | "account_error"
-            | "closed"
-            | "timeout") => {
-                let msg = match error {
-                    "account_error" => {
-                        "Spotify bu hesapta çalmaya izin vermedi. Premium gerekiyor."
-                    }
-                    "authentication_error" => "Oynatıcı Spotify oturumunu doğrulayamadı.",
-                    "closed" => "Bu Mac’in oynatıcı bağlantısı kesildi.",
-                    _ => "Spotify bu Mac’teki oynatıcıyı başlatamadı.",
-                };
-                self.device_id = None;
-                self.starting = None;
-                if self.remote.is_some() || self.desktop.preferred {
-                    return;
-                }
-                self.player_error = Some(msg.into());
-                if self.remote.is_none() {
-                    self.ready = false;
-
-                    if self.deck.online() {
-                        self.deck.stop()
-                    }
-                    if self.pending_play.is_some() {
-                        self.go(Page::Devices)
-                    }
-                }
-            }
-            _ => (),
-        }
-    }
     fn action(&mut self, a: Action) {
+        if self.bus.1.is_some() && self.remote.is_none() && self.browser.is_none() {
+            if let Action::Volume(percent) = &a {
+                if self.ready {
+                    mac::volume(f32::from(*percent) / 100.);
+                }
+                return;
+            }
+            if matches!(a, Action::Play(_) | Action::Resume) {
+                mac::dismiss_prompt();
+            }
+        }
         if self.remote.is_some()
             && matches!(
                 a,
@@ -377,6 +310,10 @@ impl Studio {
         }
         let offset = if load_more { data.offset } else { 0 };
         if !load_more {
+            self.library_cache.clear();
+            if f == Feed::Lists {
+                self.sidebar_order = None;
+            }
             *data = Results::default()
         }
         data.busy = true;
@@ -463,10 +400,11 @@ impl Studio {
             return;
         }
         self.pending_play = None;
-        self.desktop.awaiting = None;
+        self.awaiting = None;
         if t.file() {
-            self.desktop.finding = None;
-            self.desktop.retry = None;
+            if self.bus.1.is_some() && self.browser.is_none() {
+                mac::dismiss_prompt();
+            }
             if self.deck.online() && !self.deck.paused {
                 self.action(Action::Pause);
                 self.pending_local = Some((t, idx, Instant::now()));
@@ -477,15 +415,12 @@ impl Studio {
                 return;
             }
         } else {
-            if self.desktop.preferred && self.remote.is_none() {
-                self.pending_play = Some(idx);
-                self.find_desktop();
-                return;
-            }
             if !self.ready {
                 self.pending_play = Some(idx);
                 if self.starting.is_some() {
-                    self.notice = Some("Bu Mac’te Spotify oynatıcısı başlatılıyor…".into())
+                    self.notice = Some("Monify oynatıcıya bağlanıyor…".into())
+                } else if self.logged && self.browser.is_none() && self.player_error.is_none() {
+                    self.start_player();
                 } else {
                     self.go(Page::Devices)
                 }
@@ -500,7 +435,8 @@ impl Studio {
             if !self.deck.online() {
                 self.deck.stop()
             }
-            self.desktop.awaiting = Some((t.source.clone(), Instant::now()));
+            self.player_error = None;
+            self.awaiting = Some((t.source.clone(), Some(Instant::now())));
             self.action(Action::Play(ids));
         }
         self.deck.pos = idx;
@@ -538,7 +474,7 @@ impl Studio {
     fn toggle(&mut self) {
         if self.deck.online() {
             if !self.deck.paused {
-                self.desktop.awaiting = None;
+                self.awaiting = None;
             }
             self.action(if self.deck.paused {
                 Action::Resume
@@ -549,9 +485,9 @@ impl Studio {
             self.deck.paused = !p.toggle_pause()
         } else if !self.deck.queue.is_empty() {
             self.play(self.deck.pos)
-        } else if let Some(t) = self.local.first().cloned() {
+        } else if !self.local.is_empty() {
             self.deck.queue = self.local.clone();
-            self.select(t, &self.local.clone())
+            self.play(0)
         } else if self.logged {
             self.go(Page::Spotify(Feed::Likes))
         } else {
@@ -595,13 +531,12 @@ impl Studio {
         } else if self.starting.is_some() {
             ctx.request_repaint_after(Duration::from_millis(500))
         }
-        self.watch_desktop(ctx);
         if let Some(then) = self.next_sync {
             if then <= Instant::now() {
                 self.action(Action::State);
                 self.next_sync = Some(
                     Instant::now()
-                        + Duration::from_secs(if self.desktop.awaiting.is_some() {
+                        + Duration::from_secs(if self.awaiting.is_some() {
                             2
                         } else if self.deck.paused {
                             15
@@ -635,12 +570,13 @@ impl Studio {
                     if items.is_empty() {
                         self.notice = Some("Okunabilir ses dosyası bulunamadı.".into())
                     }
+                    let mut paths: HashSet<_> = self.prefs.files.iter().cloned().collect();
                     let mut seen: HashSet<_> =
                         self.local.iter().map(|x| x.source.clone()).collect();
                     for t in items {
                         if seen.insert(t.source.clone()) {
                             if let Source::File(path) = &t.source
-                                && !self.prefs.files.contains(path)
+                                && paths.insert(path.clone())
                             {
                                 self.prefs.files.push(path.clone());
                                 self.modified()
@@ -651,44 +587,53 @@ impl Studio {
                 }
                 Event::Error(e) => self.notice = Some(e),
                 Event::LoginFailed(e) => {
+                    self.retry_restore =
+                        (self.restoring || self.retry_restore) && e != spotify::EXPIRED;
                     self.login_error.clone_from(&e);
                     self.notice = Some(e)
                 }
                 Event::Profile(t) => self.profile = Some(t),
                 Event::RequestToken(request) => {
-                    if self.logged {
+                    if self.logged && self.browser.is_none() && self.remote.is_none() {
                         self.action(Action::Token(request))
                     }
                 }
                 Event::SdkToken(request, access) => {
-                    if self.logged && self.bus.1.is_some() {
+                    if self.logged
+                        && self.bus.1.is_some()
+                        && self.browser.is_none()
+                        && self.remote.is_none()
+                    {
                         mac::respond(request, access)
                     }
                 }
-                Event::Sdk(v) => self.sdk(v),
-                Event::Desktop(names, ok) => {
-                    if self.desktop.finding.is_some() {
-                        self.desktop.names = names;
-                        if ok {
-                            self.action(Action::Devices)
-                        } else {
-                            self.desktop_failed("Spotify masaüstü açılamadı. Bir oynatıcı seç.")
-                        }
+                Event::Sdk(v) => {
+                    if self.browser.is_none() {
+                        self.sdk(v)
                     }
                 }
-                Event::PlaybackFailed(e) => {
-                    self.desktop.awaiting = None;
-                    self.notice = Some(e);
-                    if self.remote.is_some() {
-                        self.go(Page::Devices)
+                Event::Browser(id, v) => {
+                    if self.browser.as_ref().is_some_and(|b| b.id() == id) {
+                        self.sdk(v)
                     }
                 }
-                Event::Devices(d) => self.device_list(d),
+                Event::PlaybackFailed { device, uri, error } => {
+                    let key = self
+                        .remote
+                        .as_ref()
+                        .map(|d| &d.id)
+                        .or(self.device_id.as_ref());
+                    let expected = self.awaiting.as_ref().and_then(|(s, _)| s.uri());
+                    if key == Some(&device) && expected == uri {
+                        self.failed_start(&error);
+                    }
+                }
+                Event::Devices(d) => self.devices = d,
                 Event::Remote(v) => {
                     if self.remote.is_none() {
                         continue;
                     }
-                    if self.desktop.awaiting.is_some() && (v.is_null() || v["is_playing"] != true) {
+                    if self.awaiting.is_some() && (v.is_null() || v["is_playing"] != true) {
                         continue;
                     }
                     if let Some(t) = spotify::parse(&v) {
@@ -698,11 +643,11 @@ impl Studio {
                             Some("track") => 2,
                             _ => 0,
                         };
-                        self.bus.send(Event::Playing(
+                        self.playing(
                             t,
                             v["is_playing"] != true,
                             v["progress_ms"].as_u64().unwrap_or(0),
-                        ))
+                        )
                     } else if self.deck.online() {
                         self.deck.stop()
                     }
@@ -763,7 +708,7 @@ impl Studio {
                     }
                     if let Feed::Search(q, Kind::People) = &f {
                         let term = q.to_lowercase();
-                        for list in self.items(&Feed::Lists) {
+                        for list in self.feed_items(&Feed::Lists) {
                             if (list.detail.to_lowercase().contains(&term)
                                 || list.album.to_lowercase().contains(&term))
                                 && let Some(owner) = spotify::user(&list.album, &list.detail)
@@ -771,8 +716,11 @@ impl Studio {
                                 items.push(owner)
                             }
                         }
-                        let mut seen: HashSet<_> =
-                            self.items(&f).into_iter().map(|t| t.source).collect();
+                        let mut seen: HashSet<_> = self
+                            .feed_items(&f)
+                            .iter()
+                            .map(|t| t.source.clone())
+                            .collect();
                         items.retain(|t| seen.insert(t.source.clone()));
                     }
                     let page = self.feeds.entry(f).or_default();
@@ -781,7 +729,9 @@ impl Studio {
                     page.busy = false;
                     page.items.extend(items);
                 }
-                Event::SignedIn => {
+                Event::SignedIn { missing_scope } => {
+                    self.missing_scope = missing_scope;
+                    self.retry_restore = false;
                     if self.login_started.take().is_some() && self.bus.1.is_some() {
                         mac::activate()
                     }
@@ -791,10 +741,7 @@ impl Studio {
                     self.restoring = false;
                     self.prefs.guest = false;
                     self.modified();
-                    self.desktop.preferred = self.bus.1.is_some() && desktop::Desktop::installed();
-                    if !self.desktop.preferred {
-                        self.start_player();
-                    }
+                    self.start_player();
                     self.action(Action::Profile);
                     self.feed(Feed::Recent, false);
                     self.feed(Feed::Top, false);
@@ -805,6 +752,8 @@ impl Studio {
                     }
                 }
                 Event::SignedOut => {
+                    self.library_cache.clear();
+                    self.sidebar_order = None;
                     self.login_started = None;
                     if self.logged && self.bus.1.is_some() {
                         mac::stop()
@@ -812,7 +761,9 @@ impl Studio {
                     self.restoring = false;
                     self.device_id = None;
                     self.remote = None;
-                    self.desktop = Default::default();
+                    self.browser = None;
+                    self.missing_scope = false;
+                    self.awaiting = None;
                     self.devices.clear();
                     self.starting = None;
                     self.next_sync = None;
@@ -831,6 +782,7 @@ impl Studio {
                     self.history.clear();
                     self.colors.retain(|s, _| matches!(s, Source::File(_)));
                     self.sizes.retain(|s, _| matches!(s, Source::File(_)));
+                    self.cache_bytes = self.sizes.values().sum();
                     self.covers.retain(|s, v| {
                         if matches!(s, Source::File(_)) {
                             true
@@ -849,52 +801,21 @@ impl Studio {
                     if !self.prefs.guest {
                         self.enter(Page::Home)
                     }
-                }
-                Event::Playing(t, paused, progress) => {
-                    if !self.logged || (!self.deck.online() && self.deck.player.is_some() && paused)
-                    {
-                        continue;
-                    }
-                    if let Some((source, _)) = &self.desktop.awaiting {
-                        if *source != t.source {
-                            continue;
-                        }
-                        if !paused && progress > 0 {
-                            self.desktop.awaiting = None;
-                        }
-                    }
-                    if let Some(i) = self.deck.queue.iter().position(|x| x.source == t.source) {
-                        self.deck.pos = i
-                    }
-                    if !self.saved.contains_key(&t.source)
-                        && self
-                            .deck
-                            .current
-                            .as_ref()
-                            .is_none_or(|old| old.source != t.source)
-                    {
-                        self.action(Action::Saved(t.source.clone(), None))
-                    }
-                    self.deck.remote_clock =
-                        self.remote.is_some() && self.desktop.awaiting.is_none();
-                    self.deck.player = None;
-                    self.deck.current = Some(t);
-                    self.deck.paused = paused;
-                    self.deck.progress = progress;
-                    self.deck.stamp = Instant::now();
-                    if paused && let Some((_, idx, _)) = self.pending_local.take() {
-                        self.play(idx)
+                    if std::mem::take(&mut self.reauthorize) {
+                        self.sign_in(false);
+                        // Cancelling an upgrade leaves the old Keychain entry intact.
+                        self.retry_restore = true;
                     }
                 }
                 Event::Cover(key, img) => {
                     if !self.covers.contains_key(&key) {
                         continue;
                     }
-                    if let Some(i) = img {
-                        self.colors.insert(key.clone(), style::colors(&i));
-                        self.sizes.insert(key.clone(), i.len());
-                        while self.sizes.values().sum::<usize>()
-                            > (128usize << self.prefs.cache) * 1024 * 1024
+                    if let Some(CoverData { image: i, colors }) = img {
+                        self.colors.insert(key.clone(), colors);
+                        self.cache_bytes += i.len();
+                        self.cache_bytes -= self.sizes.insert(key.clone(), i.len()).unwrap_or(0);
+                        while self.cache_bytes > (128usize << self.prefs.cache) * 1024 * 1024
                             && self.sizes.len() > 1
                         {
                             let remove = self
@@ -909,21 +830,17 @@ impl Studio {
                                             .is_some_and(|t| t.source == **s)
                                 })
                                 .cloned();
-                            if remove.is_none() {
-                                break;
-                            }
-                            if let Some(ref k) = remove {
-                                self.sizes.remove(k);
-                                self.colors.remove(k);
-                            }
-                            if let Some(k) = remove
-                                && let Some(Some(id)) = self.covers.remove(&k)
-                            {
+                            let Some(k) = remove else { break };
+                            self.cache_bytes -= self.sizes.remove(&k).unwrap_or(0);
+                            self.colors.remove(&k);
+                            if let Some(Some(id)) = self.covers.remove(&k) {
                                 ctx.remove_image(id)
                             }
                         }
                         let image = ctx.add_image(i.width(), i.height(), i.into_raw());
-                        self.covers.insert(key, Some(image));
+                        if let Some(Some(old)) = self.covers.insert(key, Some(image)) {
+                            ctx.remove_image(old);
+                        }
                     }
                 }
             }
@@ -940,11 +857,20 @@ impl Studio {
             }
         }
         if let Some(p) = &self.deck.player {
-            if p.is_lost() || p.stream_error().is_some() {
-                self.notice = Some(
-                    p.stream_error()
-                        .unwrap_or_else(|| "Ses aygıtı bağlantısı kesildi.".into()),
-                );
+            // Checking a stream error takes the decoder locks. Keep the inexpensive
+            // end-of-track and device-loss checks independent of that poll.
+            let error = if self
+                .checked_audio
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
+            {
+                self.checked_audio = Some(Instant::now());
+                p.stream_error()
+            } else {
+                None
+            };
+            if p.is_lost() || error.is_some() {
+                self.notice =
+                    Some(error.unwrap_or_else(|| "Ses aygıtı bağlantısı kesildi.".into()));
                 self.deck.stop()
             } else if p.is_finished() {
                 self.deck.stop();
@@ -957,10 +883,16 @@ impl Studio {
                 }
             }
         }
-        if !self.deck.paused {
+        // The embedded player supplies position changes through its own events.
+        if !self.deck.paused && (!self.deck.online() || self.deck.remote_clock) {
             ctx.request_repaint_after(Duration::from_millis(
-                if self.page == Page::Fx && !self.prefs.reduce && !self.deck.online() {
-                    60
+                if self.page == Page::Fx
+                    && !self.prefs.reduce
+                    && !self.prefs.response
+                    && self.scroll < 315.
+                    && self.deck.player.is_some()
+                {
+                    33
                 } else {
                     250
                 },
@@ -976,8 +908,14 @@ impl Studio {
                 }
             }
         }
-        if self.desktop.awaiting.is_some() || self.desktop.finding.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(400))
+        if let Some((_, Some(start))) = &self.awaiting {
+            if start.elapsed() > Duration::from_secs(13) {
+                self.failed_start(
+                    "Oynatma doğrulanamadı. Yeniden dene veya başka bir oynatıcı seç.",
+                );
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(400))
+            }
         }
         if let Some(s) = self.notice.take() {
             ctx.toast(None, s)
@@ -998,6 +936,9 @@ impl Drop for Studio {
     }
 }
 impl App for Studio {
+    fn frame_limit(&self) -> Option<Duration> {
+        Some(Duration::from_secs_f64(1. / f64::from(self.prefs.fps)))
+    }
     fn zoom(&self) -> f32 {
         [0.88, 1., 1.13][self.prefs.size]
     }
@@ -1068,26 +1009,46 @@ impl App for Studio {
         }
         let key = (self.prefs.palette, art);
         ctx.theme.dark = true;
+        ctx.theme.reduce_motion = self.prefs.reduce;
         ctx.theme.accent = skin.accent;
         ctx.theme.flat = skin.flat.then_some(Color::hex(0x252527));
         ctx.clear_color = skin.bottom;
         let full = ctx.screen;
         let login = !self.logged && !self.prefs.guest;
-        if skin.flat && !login && art.is_none() {
-            ctx.clear_color = skin.bottom
-        } else {
-            if self
-                .background
-                .is_none_or(|(palette, gate, _)| palette != key || gate != login)
-            {
-                if let Some((_, _, old)) = self.background.take() {
-                    ctx.remove_image(old)
+        let solid = skin.flat && !login && art.is_none();
+        let changed = self
+            .background
+            .is_none_or(|(palette, gate, _)| palette != key || gate != login);
+        if solid || changed {
+            if let Some((image, _)) = self.fading.take() {
+                ctx.remove_image(image);
+            }
+            if let Some((_, was_login, old)) = self.background.take() {
+                if !solid && !login && !was_login && !self.prefs.reduce {
+                    self.fading = Some((old, ctx.time));
+                } else {
+                    ctx.remove_image(old);
                 }
+            }
+            if !solid {
                 self.background = Some((key, login, style::backdrop(ctx, skin, login)));
             }
-            let image = self.background.unwrap().2;
-            ctx.background()
-                .image(full, 0., image, rect(0., 0., 1., 1.), Color::WHITE)
+        }
+        let uv = rect(0., 0., 1., 1.);
+        if let Some((_, _, image)) = self.background {
+            ctx.background().image(full, 0., image, uv, Color::WHITE);
+        }
+        if let Some((old, start)) = self.fading {
+            let t = ((ctx.time - start) / 0.32).clamp(0., 1.) as f32;
+            if t >= 1. || self.prefs.reduce {
+                self.fading = None;
+                ctx.remove_image(old);
+            } else {
+                let alpha = 1. - t * t * (3. - 2. * t);
+                ctx.background()
+                    .image(full, 0., old, uv, Color::white(alpha));
+                ctx.request_repaint();
+            }
         }
         let layer = ctx.layer(Id::new("studio"), Order::Content);
         self.draw(&mut Canvas {

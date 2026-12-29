@@ -97,7 +97,8 @@ pub trait App {
     /// own frame. Corners stay square when maximized, in full screen and where
     /// the surface cannot be transparent. Read when the window is created.
     fn corner_radius(&self) -> f32 { 0.0 }
-    /// Minimum time between scheduled frames. None allows display refresh rate.
+    /// Target period for scheduled frames. None allows display refresh rate.
+    /// A limit only applies to pending work and never starts a repaint timer on its own.
     fn frame_limit(&self) -> Option<Duration> { None }
     /// How much larger than usual the interface is drawn. It stops where the window
     /// would have less room than [`Options::min_size`].
@@ -368,15 +369,37 @@ enum Paced {
     No,
 }
 
-/// Minimum time between frames. Without a surface that paces them an uncapped
-/// frame rate would spin the event loop. Explicit limits (60/90 fps or Energy
-/// saver) are honored in any case.
+/// Without a surface that paces frames an uncapped renderer would spin the
+/// event loop. A vsynced surface may also block on the next drawable, so
+/// avoid scheduling UI work faster than a known display can present it.
 fn frame_interval(limit: Option<Duration>, paced: Paced, refresh_hz: f32) -> Option<Duration> {
+    let display = (refresh_hz >= 1.0).then(|| Duration::from_secs_f64(1.0 / f64::from(refresh_hz)));
     match paced {
-        Paced::Display => limit,
-        Paced::Same if refresh_hz > 0.0 => limit.max(Some(Duration::from_secs_f32(1.0 / refresh_hz))),
+        Paced::Display => limit.map(|dt| dt.max(display.unwrap_or_default())),
+        Paced::Same if display.is_some() => limit.max(display),
         _ => limit.or(Some(UNPACED_INTERVAL)),
     }
+}
+
+/// Retain the phase of an animation through small timer and event-loop delays.
+/// After a stall, rate change or idle gap restart from the actual last frame.
+/// Never try to render a backlog of missed frames.
+fn frame_deadline(last: Instant, dt: Duration, scheduled: Option<(Instant, Duration)>) -> Instant {
+    if let Some((target, period)) = scheduled
+        && dt == period
+        && target <= last
+        && last - target <= (dt / 4).min(Duration::from_millis(1))
+    {
+        target + dt
+    } else {
+        last + dt
+    }
+}
+
+fn visible_limit(limit: Option<Duration>, hidden: bool) -> Option<Duration> {
+    // Continue servicing background playback for apps without a separate
+    // minimized update path. Uncapped clients keep their original behavior.
+    if hidden { limit.map(|dt| dt.max(Duration::from_millis(250))) } else { limit }
 }
 
 #[test]
@@ -392,6 +415,38 @@ fn frames_the_surface_does_not_pace_are_limited() {
     assert_eq!(frame_interval(None, Paced::Same, 100.0), Some(Duration::from_millis(10)));
     assert_eq!(frame_interval(Some(eco), Paced::Same, 100.0), Some(eco));
     assert_eq!(frame_interval(None, Paced::Same, 0.0), Some(UNPACED_INTERVAL));
+}
+
+#[test]
+fn explicit_frame_limits_follow_the_display_and_do_not_drift() {
+    let start = Instant::now();
+    for fps in [30, 60, 120, 165, 180, 200] {
+        let dt = Duration::from_secs_f64(1.0 / f64::from(fps));
+        for refresh in [0.0, 240.0] {
+            assert_eq!(frame_interval(Some(dt), Paced::Display, refresh), Some(dt));
+        }
+        let mut last = start;
+        let mut scheduled = None;
+        for _ in 0..fps {
+            let due = frame_deadline(last, dt, scheduled);
+            assert!(due > last);
+            scheduled = Some((due, dt));
+            last = due + Duration::from_micros(200);
+        }
+        assert_eq!(last - start, dt * fps + Duration::from_micros(200));
+    }
+    let fast = Duration::from_millis(5);
+    let screen = Duration::from_secs_f64(1.0 / 120.0);
+    for mode in [Paced::Display, Paced::Same] {
+        assert_eq!(frame_interval(Some(fast), mode, 120.0), Some(screen));
+    }
+    let hidden = visible_limit(Some(fast), true).unwrap();
+    assert_eq!(hidden, Duration::from_millis(250));
+    assert_eq!(visible_limit(None, true), None);
+    assert_eq!(visible_limit(Some(fast), false), Some(fast));
+    let late = start + Duration::from_millis(250);
+    assert_eq!(frame_deadline(late, fast, Some((start, fast))), late + fast);
+    assert_eq!(frame_deadline(late, fast, Some((late, hidden))), late + fast);
 }
 
 /// Pixels per point of a window of `size` pixels, with the zoom of the app as far as it leaves
@@ -430,6 +485,8 @@ struct Host<A: App> {
     redraw: bool,
     was_animating: bool,
     paced: Paced,
+    scheduled: Option<(Instant, Duration)>,
+    occluded: bool,
     /// The window may have lost what it shows, so the next frame is presented in any case.
     exposed: bool,
     /// Since when a redraw that this loop asked for is on its way. Any other one comes from the system.
@@ -472,6 +529,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         redraw: true,
         was_animating: false,
         paced: Paced::No,
+        scheduled: None,
+        occluded: false,
         exposed: true,
         asked: None,
         unseen: false,
@@ -1322,12 +1381,18 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
             WindowEvent::Moved(_) => {
-                self.look_at = Instant::now();
+                // macOS may create a display link to query refresh. Coalesce
+                // these queries during a live window drag.
+                self.look_at = self.look_at.min(Instant::now() + Duration::from_millis(150));
                 dirty = false
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.occluded = occluded;
+                self.exposed |= !occluded;
+                dirty = !occluded;
             }
             WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. }
-            | WindowEvent::Occluded(false)
             | WindowEvent::ThemeChanged(_) => self.exposed = true,
             _ => dirty = false,
         }
@@ -1386,13 +1451,30 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.wake_at = None;
             self.redraw = true;
         }
+        // A GPU measurement can change a glass backdrop. Submit it through
+        // the same limiter as other changes instead of requesting an extra frame.
+        let mut until = self.wake_at;
+        if !self.redraw && let Some(renderer) = &mut live.renderer && renderer.stats_pending() {
+            self.redraw = self.ctx.apply_stats(renderer.poll_stats());
+            if renderer.stats_pending() {
+                let soon = now + Duration::from_millis(8);
+                until = Some(until.map_or(soon, |at| at.min(soon)));
+            }
+        }
         if self.redraw {
-            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced, self.info.refresh_hz) {
-                let ready = self.last + dt;
+            let limit = visible_limit(self.app.frame_limit(), hidden || self.occluded);
+            let refresh = if self.options.vsync || self.paced == Paced::Same { self.info.refresh_hz } else { 0.0 };
+            if let Some(dt) = frame_interval(limit, self.paced, refresh) {
+                let ready = frame_deadline(self.last, dt, self.scheduled);
                 if now < ready {
                     el.set_control_flow(ControlFlow::WaitUntil(ready));
                     return;
                 }
+                if self.asked.is_none() {
+                    self.scheduled = limit.map(|_| (ready, dt));
+                }
+            } else {
+                self.scheduled = None;
             }
             let rest_at = *self.asked.get_or_insert(now) + REST_AFTER;
             live.window.request_redraw();
@@ -1403,17 +1485,6 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             el.set_control_flow(if self.unseen { ControlFlow::Wait } else { ControlFlow::WaitUntil(rest_at) });
             return;
-        }
-        // Nothing to draw, but measurements may still be on their way.
-        let mut until = self.wake_at;
-        if let Some(renderer)=&mut live.renderer && renderer.stats_pending() {
-            let stats = renderer.poll_stats();
-            if self.ctx.apply_stats(stats) {
-                self.asked.get_or_insert(now);
-                live.window.request_redraw();
-            }
-            let soon = now + Duration::from_millis(8);
-            until = Some(until.map_or(soon, |at| at.min(soon)));
         }
         el.set_control_flow(match until {
             Some(at) => ControlFlow::WaitUntil(at),

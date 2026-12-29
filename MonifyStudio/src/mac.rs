@@ -15,6 +15,8 @@ unsafe extern "C" {
     fn monify_title(view: *mut c_void);
     fn monify_start(html: *const c_char, sink: extern "C" fn(u64, *const c_char));
     fn monify_stop();
+    fn monify_volume(level: f32);
+    fn monify_dismiss_prompt();
     fn monify_reply(request: u64, access: *const c_char);
 }
 extern "C" fn message(request: u64, text: *const c_char) {
@@ -57,6 +59,16 @@ pub fn respond(request: u64, access: String) {
 pub fn stop() {
     BRIDGE.with(|b| *b.borrow_mut() = None);
     unsafe { monify_stop() }
+}
+pub fn volume(level: f32) {
+    if level.is_finite() && BRIDGE.with(|b| b.borrow().is_some()) {
+        unsafe { monify_volume(level.clamp(0., 1.)) }
+    }
+}
+pub fn dismiss_prompt() {
+    if BRIDGE.with(|b| b.borrow().is_some()) {
+        unsafe { monify_dismiss_prompt() }
+    }
 }
 
 pub fn activate() {

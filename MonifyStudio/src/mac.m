@@ -1,6 +1,7 @@
 // AppKit and WebKit are used exclusively on the main event loop.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 void monify_activate(void) {
     if (@available(macOS 14.0, *)) [NSApp activate];
@@ -26,11 +27,31 @@ typedef void (*Sink)(uint64_t, const char *);
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *, Reply> *pending;
 @property(nonatomic,strong) WKWebView *view;
 @property(nonatomic) BOOL didLoad;
+@property(nonatomic) BOOL prompting;
+- (void)showPrompt:(BOOL)show;
 @end
 static StudioPlayer *studio;
 static uint64_t serial;
 
 @implementation StudioPlayer
+- (void)showPrompt:(BOOL)show {
+    if (self.prompting == show) return;
+    self.prompting = show;
+    WKWebView *view = self.view;
+    if (show) {
+        NSRect bounds = hostView.bounds;
+        CGFloat width = MIN(380., MAX(1., NSWidth(bounds) - 32.));
+        view.frame = NSMakeRect(round(NSMidX(bounds) - width / 2), round(NSMidY(bounds) - 78.), width, 156.);
+        view.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+        view.layer.cornerRadius = 18.;
+        [view.window makeFirstResponder:view];
+    } else {
+        view.autoresizingMask = NSViewNotSizable;
+        view.frame = NSMakeRect(0, 0, 1, 1);
+        view.layer.cornerRadius = 0.;
+        [view.window makeFirstResponder:hostView];
+    }
+}
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     // Only our bundled document may be the top frame. The SDK owns its child frames.
@@ -40,6 +61,7 @@ static uint64_t serial;
     decisionHandler(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    [self showPrompt:NO];
     if (studio == self) self.sink(0, "{\"type\":\"closed\"}");
 }
 - (void)userContentController:(WKUserContentController *)controller
@@ -54,7 +76,24 @@ static uint64_t serial;
         if (self.pending.count >= 8) { reply(nil, @"Busy"); return; }
         self.pending[@(++serial)] = [reply copy];
         self.sink(serial, "token");
+    } else if ([text isEqualToString:@"media-state"]) {
+        // WebKit's renderer state is separate from the SDK's Connect clock.
+        [self.view requestMediaPlaybackStateWithCompletionHandler:^(WKMediaPlaybackState state) {
+            if (self != studio) { reply(nil, @"Session ended"); return; }
+            // A boxed C comparison is a number. JS distinguishes 0/1 from booleans.
+            reply(state == WKMediaPlaybackStatePlaying ? @YES : @NO, nil);
+        }];
     } else {
+        if (self.prompting || [text containsString:@"autoplay_failed"]) {
+            id event = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding]
+                                                      options:0 error:nil];
+            NSString *kind = [event isKindOfClass:NSDictionary.class] ? event[@"type"] : nil;
+            if ([kind isKindOfClass:NSString.class]) {
+                if ([kind isEqualToString:@"autoplay_failed"]) [self showPrompt:YES];
+                else if ([@[@"activated", @"activation_cancelled", @"closed", @"authentication_error",
+                            @"initialization_error", @"account_error"] containsObject:kind]) [self showPrompt:NO];
+            }
+        }
         self.sink(0, text.UTF8String);
         reply(@YES, nil);
     }
@@ -64,6 +103,7 @@ static uint64_t serial;
 void monify_stop(void) {
     StudioPlayer *player = studio;
     if (!player) return;
+    [player showPrompt:NO];
     studio = nil;
     for (Reply r in player.pending.allValues) r(nil, @"Session ended");
     [player.pending removeAllObjects];
@@ -88,14 +128,27 @@ void monify_start(const char *html, Sink sink) {
         cfg.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
     }
     cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+    [cfg.userContentController addUserScript:[[WKUserScript alloc]
+        initWithSource:@"window.__monifyWebKit=true;" injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES]];
     [cfg.userContentController addScriptMessageHandlerWithReply:studio
         contentWorld:WKContentWorld.pageWorld name:@"studio"];
     studio.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,1,1) configuration:cfg];
     studio.view.navigationDelegate = studio;
-    [hostView addSubview:studio.view positioned:NSWindowBelow relativeTo:nil];
+    studio.view.wantsLayer = YES;
+    studio.view.layer.masksToBounds = YES;
+    [hostView addSubview:studio.view positioned:NSWindowAbove relativeTo:nil];
     // The HTML lives in the binary. No local HTTP routes serve this document or tokens.
     [studio.view loadHTMLString:[NSString stringWithUTF8String:html]
         baseURL:[NSURL URLWithString:@"http://127.0.0.1:43851/"]];
+}
+void monify_volume(float volume) {
+    [studio.view callAsyncJavaScript:@"return window.monifyAudio?.volume(level);"
+        arguments:@{@"level":@(volume)} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+void monify_dismiss_prompt(void) {
+    [studio showPrompt:NO];
+    [studio.view evaluateJavaScript:@"window.monifyAudio?.dismiss();" completionHandler:nil];
 }
 void monify_reply(uint64_t request, const char *access) {
     Reply r = studio.pending[@(request)];

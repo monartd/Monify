@@ -1,6 +1,12 @@
 use super::*;
 use Weight::{Bold, Regular};
-use rustify_audio::eq::{BASIC, PRO_FREQ};
+use rustify_audio::eq::{BASIC, EqConfig, PRO_FREQ};
+
+pub(super) struct ResponseCurve {
+    key: (EqConfig, u32, bool),
+    points: [f32; 181],
+}
+
 impl Studio {
     pub(super) fn fx(&mut self, u: &mut Canvas, b: Rect) -> f32 {
         let s = u.skin;
@@ -45,14 +51,19 @@ impl Studio {
             let a = PRO_FREQ[bands[i]];
             a * (PRO_FREQ[bands[i + 1]] / a).powf(n - i as f32)
         };
-        if self.prefs.response {
-            let freq: [f32; 181] = std::array::from_fn(|i| hz(i as f32 / 180.));
-            let mut out = [0.; 181];
-            self.prefs.config().response_db(
-                self.deck.eq.sample_rate().max(32000) as f32,
-                &freq,
-                &mut out,
+        if chart.intersects(&u.clip) && self.prefs.response {
+            let key = (
+                self.prefs.config(),
+                self.deck.eq.sample_rate().max(32000),
+                self.prefs.pro,
             );
+            if self.response.as_ref().is_none_or(|curve| curve.key != key) {
+                let freq: [f32; 181] = std::array::from_fn(|i| hz(i as f32 / 180.));
+                let mut points = [0.; 181];
+                key.0.response_db(key.1 as f32, &freq, &mut points);
+                self.response = Some(ResponseCurve { key, points });
+            }
+            let out = &self.response.as_ref().unwrap().points;
             for (i, v) in out.iter().enumerate() {
                 let px = chart.left() + chart.width() * i as f32 / 180.;
                 u.line(
@@ -65,7 +76,11 @@ impl Studio {
                     s.accent.alpha(0.16),
                 );
             }
-        } else if self.deck.player.is_some() && !self.deck.paused && !self.prefs.reduce {
+        } else if chart.intersects(&u.clip)
+            && self.deck.player.is_some()
+            && !self.deck.paused
+            && !self.prefs.reduce
+        {
             let edges: [f32; 41] = std::array::from_fn(|i| hz(i as f32 / 40.));
             self.spectrum.read(&self.deck.eq, &edges, &mut self.levels);
             for (i, v) in self.levels.iter().enumerate() {

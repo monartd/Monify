@@ -82,7 +82,7 @@ fn cloud_queue_does_not_activate_local_audio() {
         matches!(rx.try_recv(),Ok(Action::Play(ids)) if ids==["spotify:track:2","spotify:track:3"])
     );
     assert!(app.deck.player.is_none());
-    app.bus.send(Event::Playing(item(2), false, 1500));
+    app.playing(item(2), false, 1500);
     let mut ctx = Context::new();
     app.events(&mut ctx);
     assert!(app.deck.online());
@@ -295,48 +295,262 @@ fn legacy_prefs() {
     assert_eq!(p.keys.len(), 14);
 }
 #[test]
-fn local_desktop_only_and_latest_selection() {
+fn sign_in_targets_only_monify_even_with_an_active_connect_device() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    let mut ctx = Context::new();
+    app.bus.send(Event::SignedIn {
+        missing_scope: true,
+    });
+    app.bus.send(Event::Devices(vec![Device {
+        id: "desktop".into(),
+        name: "This Mac".into(),
+        active: true,
+    }]));
+    app.events(&mut ctx);
+    assert!(app.starting.is_some() && app.logged && app.missing_scope);
+    assert!(app.browser.is_none() && app.remote.is_none());
+    assert!(
+        rx.try_iter()
+            .all(|a| matches!(a, Action::Profile | Action::Read(..)))
+    );
+    let list = [item(1), item(2), item(3)];
+    app.select(list[0].clone(), &list);
+    app.select(list[1].clone(), &list);
+    app.bus.send(Event::Browser(
+        42,
+        serde_json::json!({"type":"ready","device_id":"stale"}),
+    ));
+    app.events(&mut ctx);
+    assert!(rx.try_recv().is_err());
+    app.sdk(serde_json::json!({"type":"ready","device_id":"monify"}));
+    assert!(matches!(rx.try_recv(),Ok(Action::Target(id)) if id=="monify"));
+    assert!(
+        matches!(rx.try_recv(),Ok(Action::Play(ids)) if ids==["spotify:track:2","spotify:track:3"])
+    );
+    app.sdk(serde_json::json!({"type":"state","loading":true,"item":{"type":"track","id":"2"},"position":10,"paused":false}));
+    app.sdk(serde_json::json!({"type":"state","item":{"type":"track","id":"1"},"position":10,"paused":false}));
+    assert!(app.awaiting.is_some() && app.deck.current.is_none());
+    app.sdk(serde_json::json!({"type":"state","item":{"type":"track","id":"2","name":"Test"},"position":1700,"paused":false}));
+    assert!(app.awaiting.is_none());
+    assert!(!app.deck.remote_clock && app.deck.position() == 1700);
+    app.sdk(serde_json::json!({"type":"media_inactive","id":"1"}));
+    assert!(!app.deck.paused);
+    app.sdk(serde_json::json!({"type":"media_inactive","id":"2"}));
+    assert!(app.deck.paused && app.logged && app.player_error.is_some());
+    assert_eq!(app.pending_play, Some(1));
+    app.start_player();
+    app.sdk(serde_json::json!({"type":"ready","device_id":"retry"}));
+    assert!(
+        rx.try_iter()
+            .any(|a| matches!(a,Action::Play(ids) if ids[0]=="spotify:track:2"))
+    );
+}
+#[test]
+fn a_stale_failure_cannot_cancel_a_later_request_and_timeout_never_retargets() {
     let mut app = Studio::new(Prefs::default());
     let (tx, rx) = mpsc::channel();
     app.session = Some(tx);
     app.logged = true;
-    app.desktop.names = vec!["Studio Mac".into()];
-    app.desktop.preferred = true;
-    app.desktop.finding = Some(Instant::now());
-    let list = [item(1), item(2), item(3)];
+    app.sdk(serde_json::json!({"type":"ready","device_id":"here"}));
+    let list = [item(1), item(2)];
     app.select(list[0].clone(), &list);
     app.select(list[1].clone(), &list);
-    app.sdk(serde_json::json!({"type":"ready","device_id":"web"}));
-    assert!(rx.try_recv().is_err());
-    let d = Device {
-        id: "mac".into(),
-        name: "Studio Mac".into(),
-        active: false,
-        computer: true,
-    };
-    let mut phone = d.clone();
-    phone.computer = false;
-    phone.id = "other".into();
-    phone.active = true;
-    assert!(app.desktop.local(&[phone.clone()]).is_none());
-    assert!(app.desktop.local(&[d.clone(), d.clone()]).is_none());
-    app.device_list(vec![phone, d]);
-    assert!(matches!(rx.try_recv(),Ok(Action::Target(id)) if id=="mac"));
-    assert!(
-        matches!(rx.try_recv(),Ok(Action::Play(ids)) if ids==["spotify:track:2","spotify:track:3"])
-    );
     let mut ctx = Context::new();
-    app.bus.send(Event::Remote(serde_json::json!({"item":{"type":"track","id":"2","name":"Test"},"progress_ms":1700,"is_playing":true})));
+    for (device, uri) in [("here", "spotify:track:1"), ("old", "spotify:track:2")] {
+        app.bus.send(Event::PlaybackFailed {
+            device: device.into(),
+            uri: Some(uri.into()),
+            error: "late".into(),
+        });
+    }
     app.events(&mut ctx);
-    assert!(app.desktop.awaiting.is_none());
+    assert!(app.player_error.is_none());
+    app.awaiting.as_mut().unwrap().1 = Some(Instant::now() - Duration::from_secs(15));
+    app.events(&mut ctx);
+    assert!(app.player_error.is_some() && app.awaiting.is_none());
+    assert!(app.remote.is_none() && app.browser.is_none() && app.logged);
+    assert_eq!(app.pending_play, Some(1));
+    assert_eq!(
+        rx.try_iter()
+            .filter(|a| matches!(a, Action::Target(_)))
+            .count(),
+        1
+    );
+}
+#[test]
+fn remote_control_requires_a_selection_and_ignores_old_sdk_events() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    app.choose_remote(Device {
+        id: "test-device".into(),
+        name: "Test".into(),
+        active: false,
+    });
+    app.sdk(serde_json::json!({"type":"ready","device_id":"old"}));
+    app.sdk(serde_json::json!({"type":"closed"}));
+    assert!(app.ready);
+    assert!(matches!(rx.try_recv(),Ok(Action::Target(id)) if id=="test-device"));
+    app.bus.send(Event::Remote(serde_json::json!({"item":{"type":"track","id":"2","name":"Test"},"progress_ms":1700,"is_playing":true})));
+    app.events(&mut Context::new());
     assert!(app.deck.remote_clock && app.deck.position() >= 1700);
+}
+#[test]
+fn only_temporary_restore_errors_offer_retry() {
+    for (err, retry) in [("network", true), (spotify::EXPIRED, false)] {
+        let mut app = Studio::new(Prefs::default());
+        app.restoring = true;
+        app.bus.send(Event::LoginFailed(err.into()));
+        app.bus.send(Event::SignedOut);
+        app.events(&mut Context::new());
+        assert_eq!(app.retry_restore, retry);
+        assert!(!app.logged && app.session.is_none());
+    }
 }
 #[test]
 fn web_progress_requires_fresh_samples() {
     let mut app = Studio::new(Prefs::default());
     app.logged = true;
-    app.bus.send(Event::Playing(item(1), false, 400));
+    app.playing(item(1), false, 400);
     app.events(&mut Context::new());
     app.deck.stamp = Instant::now() - Duration::from_secs(27);
     assert_eq!(app.deck.position(), 400);
+}
+
+#[test]
+fn autoplay_waits_for_the_click_and_keeps_the_requested_track() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    app.sdk(serde_json::json!({"type":"ready","device_id":"monify"}));
+    let list = [item(1), item(2)];
+    app.select(list[1].clone(), &list);
+    app.sdk(serde_json::json!({"type":"autoplay_failed"}));
+    app.playing(item(2), false, 100);
+    assert!(app.deck.current.is_none());
+    assert!(matches!(&app.awaiting, Some((_, None))));
+    app.sdk(serde_json::json!({"type":"activated"}));
+    assert!(matches!(&app.awaiting, Some((_, Some(_)))));
+    app.playing(item(1), false, 100);
+    assert!(app.deck.current.is_none());
+    app.playing(item(2), false, 125);
+    assert_eq!(
+        app.deck.current.as_ref().unwrap().source,
+        Source::Track("2".into())
+    );
+    assert_eq!(
+        rx.try_iter()
+            .filter(|a| matches!(a, Action::Play(_)))
+            .count(),
+        1
+    );
+    assert!(app.awaiting.is_none());
+}
+
+/// Offline workload using generated metadata only. Excludes warmup and presentation.
+#[test]
+#[ignore = "Metal performance comparison"]
+fn large_library_frame_times() {
+    let mut h = Headless::new(2868, 1720, 2.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        ..Prefs::default()
+    });
+    app.page = Page::Local;
+    app.local = (0..5000)
+        .map(|n| {
+            let mut t = item(n);
+            t.source = Source::File(format!("/offline/track-{n}.wav").into());
+            t.title = format!("Sample track with a longer name · {n:04}");
+            t
+        })
+        .collect();
+    for sorted in [false, true] {
+        app.prefs.sort_library = sorted;
+        let mut ui = vec![];
+        let mut wall = vec![];
+        for n in 0..112 {
+            app.scroll = 6. * n as f32;
+            app.side_scroll = 2. * n as f32;
+            let start = Instant::now();
+            h.step(&mut app, 1. / 200., &[]);
+            if n >= 12 {
+                wall.push(start.elapsed().as_secs_f32() * 1000.);
+                ui.push(h.info.ui_ms);
+            }
+        }
+        ui.sort_by(f32::total_cmp);
+        wall.sort_by(f32::total_cmp);
+        println!(
+            "5000 rows sorted={sorted} median UI {:.3} ms p95 {:.3} ms, median frame with Metal wait {:.3} ms p95 {:.3} ms",
+            ui[49], ui[94], wall[49], wall[94]
+        );
+    }
+}
+
+#[test]
+fn fps_buttons_apply_immediately_and_roundtrip() {
+    let mut h = Headless::new(1434, 860, 1.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        ..Default::default()
+    });
+    app.page = Page::Settings;
+    step(&mut h, &mut app, &[]);
+    for (index, fps) in [30u16, 60, 120, 165, 180, 200].into_iter().enumerate() {
+        click(&mut h, &mut app, 984. + 52. * index as f32, 341.);
+        assert_eq!(app.prefs.fps, fps);
+        assert_eq!(
+            app.frame_limit(),
+            Some(Duration::from_secs_f64(1. / f64::from(fps)))
+        );
+        let saved = serde_json::to_string(&app.prefs).unwrap();
+        let restored = serde_json::from_str::<Prefs>(&saved).unwrap();
+        assert_eq!(restored.fps, fps);
+    }
+}
+#[test]
+fn fps_legacy_and_invalid_settings() {
+    for json in [
+        r#"{"compact":true}"#,
+        r#"{"compact":true,"fps":0}"#,
+        r#"{"compact":true,"fps":144}"#,
+        r#"{"compact":true,"fps":"200"}"#,
+    ] {
+        let prefs: Prefs = serde_json::from_str(json).unwrap();
+        assert!(prefs.compact);
+        assert_eq!(prefs.fps, 200);
+    }
+}
+
+#[test]
+fn album_fades_finish_and_respect_reduced_motion() {
+    let mut h = Headless::new(890, 615, 1.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        ambient: true,
+        ..Default::default()
+    });
+    app.page = Page::Local;
+    step(&mut h, &mut app, &[]);
+    let t = item(0);
+    app.deck.current = Some(t.clone());
+    app.colors.insert(t.source.clone(), (0xff0000, 0x110000));
+    step(&mut h, &mut app, &[]);
+    assert!(app.fading.is_some());
+    h.step(&mut app, 0.5, &[]);
+    assert!(app.fading.is_none());
+    app.colors.insert(t.source.clone(), (0x00ff00, 0x001100));
+    step(&mut h, &mut app, &[]);
+    assert!(app.fading.is_some());
+    app.prefs.reduce = true;
+    step(&mut h, &mut app, &[]);
+    assert!(app.fading.is_none());
+    app.colors.insert(t.source, (0x0000ff, 0x000011));
+    step(&mut h, &mut app, &[]);
+    assert!(app.fading.is_none());
 }

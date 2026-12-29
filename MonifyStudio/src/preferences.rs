@@ -38,17 +38,14 @@ fn toggle(u: &mut Canvas, b: Rect, y: f32, title: &str, on: bool) -> bool {
     let a = row(u, b, y, title);
     let q = u.hit(("toggle", title), a, false);
     let button = rect(a.right() - 58., y + 11., 43., 24.);
+    let position = u.motion(("switch", title), button, f32::from(on), Tuning::SNAP);
     u.fill(
         button,
         13.,
-        if on {
-            u.skin.accent
-        } else {
-            Color::white(0.19)
-        },
+        Color::white(0.19).lerp(u.skin.accent, position),
     );
     u.fill(
-        rect(button.left() + if on { 21. } else { 2. }, y + 13., 20., 20.),
+        rect(button.left() + 2. + 19. * position, y + 13., 20., 20.),
         10.,
         Color::WHITE,
     );
@@ -106,10 +103,10 @@ impl Studio {
         y += 56.;
         if self.logged {
             let status = self.remote.as_ref().map(|d| d.name.as_str()).unwrap_or(
-                if self.desktop.preferred {
-                    "Spotify masaüstü"
+                if self.ready && self.browser.is_some() {
+                    "Monify · Tarayıcı"
                 } else if self.ready {
-                    "Bu Mac"
+                    "Bu Mac · Monify"
                 } else if self.starting.is_some() {
                     "Bağlanıyor…"
                 } else {
@@ -122,6 +119,23 @@ impl Studio {
             y += 56.
         }
         y = section(u, b, y + 14., "Görünüm");
+        let current = FPS_LIMITS
+            .iter()
+            .position(|&v| v == self.prefs.fps)
+            .unwrap_or(FPS_LIMITS.len() - 1);
+        if let Some(index) = segments(
+            u,
+            b,
+            y,
+            "FPS sınırı",
+            &["30", "60", "120", "165", "180", "200"],
+            current,
+        ) {
+            self.prefs.fps = FPS_LIMITS[index];
+            self.modified();
+            u.c.request_repaint();
+        }
+        y += 56.;
         if link(
             u,
             b,
@@ -234,33 +248,36 @@ impl Studio {
         ) {
             self.action(Action::Devices)
         }
-        if desktop::Desktop::installed() {
-            let state = if self.desktop.finding.is_some() {
-                "Bağlanıyor…"
-            } else if self.desktop.preferred {
-                "Varsayılan"
+        let embedded = self.remote.is_none() && self.browser.is_none();
+        let status = |selected: bool, off: &'static str| {
+            if !selected {
+                (off, true)
+            } else if self.starting.is_some() {
+                ("Bağlanıyor…", false)
+            } else if self.player_error.is_some() || !self.ready {
+                ("Yeniden dene", true)
             } else {
-                "Bağlan"
-            };
-            if link(u, b, y, "Bu Mac · Spotify masaüstü", state) {
-                self.find_desktop()
+                ("Seçili", false)
             }
-            y += 55.;
-        }
-        let active = self.remote.is_none() && self.ready;
-        let status = if active {
-            "Seçili"
-        } else if self.device_id.is_some() {
-            "Seç"
-        } else if self.starting.is_some() {
-            "Bağlanıyor…"
-        } else {
-            "Başlat"
         };
-        if link(u, b, y, "Monify · Web oynatıcı", status) && self.starting.is_none() {
-            self.choose_device(None)
+        let (local, can_start) = status(embedded, "Bu Mac’te çal");
+        let (tab, can_open) = status(self.browser.is_some(), "Tarayıcıda aç");
+        if link(u, b, y, "Bu Mac · Monify", local) && can_start {
+            self.start_player()
+        }
+        y += 55.;
+        if link(u, b, y, "Monify · Tarayıcı oynatıcısı", tab) && can_open {
+            self.start_browser()
         }
         y += 51.;
+        u.text(
+            rect(b.left() + 12., y, b.width() - 24., 31.),
+            "Ses başlamazsa tarayıcıda aç. Dinlerken Monify sekmesini açık tut.",
+            13.,
+            Regular,
+            s.muted,
+        );
+        y += 36.;
         if let Some(e) = &self.player_error {
             u.text(
                 rect(b.left() + 12., y, b.width() - 24., 37.),
@@ -270,6 +287,13 @@ impl Studio {
                 Color::hex(0xffacba),
             );
             y += 38.
+        }
+        if self.missing_scope || self.player_error.is_some() {
+            if link(u, b, y, "Spotify oynatma izinleri", "İzinleri yenile") {
+                self.reauthorize = true;
+                self.action(Action::Close)
+            }
+            y += 55.;
         }
         y = section(u, b, y + 17., "Spotify Connect");
         let others = self.devices.clone();
@@ -292,8 +316,9 @@ impl Studio {
                 } else {
                     "Seç"
                 },
-            ) {
-                self.choose_device(Some(d))
+            ) && !chosen
+            {
+                self.choose_remote(d)
             }
             y += 56.;
         }
@@ -319,6 +344,9 @@ impl Studio {
         y + 54.
     }
     fn miniature(&mut self, u: &mut Canvas, a: Rect, flat: bool) {
+        if !a.intersects(&u.clip) {
+            return;
+        }
         let k = if flat { 2. } else { 6. };
         let x = a.left();
         let y = a.top();
@@ -352,8 +380,18 @@ impl Studio {
                 Color::hex(0x0e1012),
             )
         }
-        let tracks = self.items(&Feed::Top);
-        let lists = self.items(&Feed::Lists);
+        let tracks = self
+            .feed_items(&Feed::Top)
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>();
+        let lists = self
+            .feed_items(&Feed::Lists)
+            .iter()
+            .take(7)
+            .cloned()
+            .collect::<Vec<_>>();
         let mut cover = |u: &mut Canvas, r: Rect, i: usize, items: &[Item]| {
             if let Some(t) = items.get(i)
                 && let Some(pic) = self.cover(t)
@@ -538,17 +576,26 @@ fn segments(
     current: usize,
 ) -> Option<usize> {
     let r = row(u, b, y, label);
-    let w = 248. / options.len() as f32;
-    let track = rect(r.right() - 259., y + 7., 248., 32.);
+    if !r.intersects(&u.clip) {
+        return None;
+    }
+    let width = if options.len() == 6 && r.width() > 540. {
+        312.
+    } else {
+        248.
+    };
+    let w = width / options.len() as f32;
+    let track = rect(r.right() - width - 11., y + 7., width, 32.);
     u.fill(track, 16., Color::white(0.09));
+    let position = u.motion(("selector", label), track, current as f32, Tuning::SNAP);
+    let pill = rect(track.left() + w * position, track.top(), w, 32.);
+    u.fill(pill, 16., Color::white(0.2));
+    u.stroke(pill, 16., Color::white(0.22));
     let mut value = None;
     for (i, t) in options.iter().enumerate() {
         let a = rect(track.left() + w * i as f32, track.top(), w, 32.);
         let q = u.hit(("segment", label, i), a, false);
-        if i == current {
-            u.fill(a, 16., Color::white(0.2));
-            u.stroke(a, 16., Color::white(0.22))
-        } else if q.hovered {
+        if i != current && q.hovered {
             u.fill(a, 16., Color::white(0.07))
         }
         u.middle(
@@ -750,15 +797,13 @@ impl Studio {
             b,
             y,
             "Önbelleği temizle",
-            &format!(
-                "{:.1} MB",
-                self.sizes.values().sum::<usize>() as f32 / 1048576.
-            ),
+            &format!("{:.1} MB", self.cache_bytes as f32 / 1048576.),
         ) {
             for id in self.covers.drain().filter_map(|(_, id)| id) {
                 u.c.remove_image(id)
             }
             self.sizes.clear();
+            self.cache_bytes = 0;
             self.colors.clear();
             u.c.request_repaint()
         }

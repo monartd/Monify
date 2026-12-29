@@ -1,44 +1,164 @@
 <!doctype html>
 <html lang="tr"><meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' https://sdk.scdn.co; frame-src https://*.spotify.com https://*.scdn.co; connect-src https://*.spotify.com https://*.scdn.co wss://*.spotify.com; media-src blob: https://*.scdn.co https://*.spotify.com; worker-src blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://sdk.scdn.co; frame-src https://*.spotify.com https://*.scdn.co; connect-src https://*.spotify.com https://*.scdn.co wss://*.spotify.com; media-src blob: https://*.scdn.co https://*.spotify.com; worker-src blob:">
 <title>Monify Studio</title>
+<style>
+#prompt{position:fixed;inset:0;z-index:1000;place-content:center;text-align:center;
+  color:#fff;background:#181521;font:14px system-ui;border:1px solid #ffffff38;border-radius:18px}
+#prompt:not([hidden]){display:grid}
+#prompt h1{font-size:20px;margin:0}
+#prompt p{margin:6px 10px 16px;color:#d5cfe4}
+#prompt button{font:600 14px system-ui;color:inherit;background:#ffffff21;
+  border:0;border-radius:24px;padding:10px 20px;cursor:pointer}
+#prompt #activate{color:#161227;background:#c9b6ff;margin-left:6px}
+#prompt button:hover{filter:brightness(1.1)}
+</style>
+<section id="prompt" role="dialog" aria-labelledby="heading" hidden>
+  <h1 id="heading">Oynatmaya izin ver</h1>
+  <p id="hint" role="status">Monify’da sesi başlatmak için bir kez tıkla.</p>
+  <div><button id="cancel">İptal</button><button id="activate">Sesi etkinleştir</button></div>
+</section>
 <script>
 'use strict';
 const bridge = window.webkit.messageHandlers.studio;
 const emit=(type,values={})=>bridge.postMessage(JSON.stringify({type,...values})).catch(()=>{});
-let player;
+const promptView=document.getElementById('prompt'), activate=document.getElementById('activate');
+const hint=document.getElementById('hint'), instruction=hint.textContent;
+let player, timer, watch, loadingSince, browserBlock, generation=0, mode='active';
+function clearPoll(){
+  ++generation;
+  if(timer!==undefined)window.clearTimeout(timer);
+  timer=undefined;
+}
+function reset(next){
+  clearPoll();
+  watch=loadingSince=browserBlock=undefined;
+  mode=next;
+  promptView.hidden=next!=='prompt';
+  activate.disabled=false;
+}
+function halt(type,values={}){
+  const id=values.id??watch?.id;
+  reset('blocked');
+  // The browser renderer has no native dismiss call. Wait for a real pause/play
+  // transition or another track before accepting its next Connect command.
+  if(!window.__monifyWebKit)browserBlock={id,paused:false};
+  emit(type,values);
+  // Only pause this SDK device. Discard the pause callback and late Connect samples.
+  player.pause().catch(()=>{});
+}
+function askForClick(){
+  if(mode==='blocked')return;
+  reset('prompt');
+  hint.textContent=instruction;
+  emit('autoplay_failed');
+}
+activate.onclick=async()=>{
+  if(mode!=='prompt'||activate.disabled)return;
+  const expected=generation;
+  activate.disabled=true;
+  try{
+    // Must execute directly in the trusted click handler, before any awaits.
+    await player.activateElement();
+    if(expected!==generation)return;
+    await player.resume();
+    if(expected!==generation)return;
+    reset('active');
+    emit('activated');
+    await sample(generation);
+  }catch{
+    if(expected===generation){
+      activate.disabled=false;
+      hint.textContent='Ses başlatılamadı. Yeniden deneyebilirsin.';
+    }
+  }
+};
+function cancel(){
+  if(mode==='prompt')halt('activation_cancelled');
+}
+document.getElementById('cancel').onclick=cancel;
+window.addEventListener('keydown',e=>{if(e.key==='Escape')cancel()});
+window.monifyAudio={
+  dismiss(){reset('active')},
+  async volume(level){
+    if(!player||!Number.isFinite(level))return;
+    try{await player.setVolume(Math.max(0,Math.min(1,level)))}
+    catch{emit('volume_error')}
+  }
+};
+async function sample(expected){
+  try{
+    const current=await player.getCurrentState();
+    if(expected===generation)report(current);
+  }catch{if(expected===generation)emit('playback_error')}
+}
+function poll(){
+  const expected=generation;
+  timer=window.setTimeout(()=>sample(expected),1000);
+}
+function checkMedia(record,now){
+  if(!window.__monifyWebKit||now<record.checkAt||record.checking)return;
+  record.checkAt=now+1000;
+  record.checking=true;
+  bridge.postMessage('media-state').then(playing=>{
+    if(watch!==record)return;
+    record.misses=playing===false?record.misses+1:0;
+    if(record.misses>=2)halt('media_inactive',{id:record.id});
+  }).catch(()=>{}).finally(()=>{record.checking=false});
+}
+function report(state){
+  const t=state?.track_window?.current_track;
+  if(browserBlock){
+    if(state?.paused||!t)browserBlock.paused=true;
+    if(!t||state.paused||state.loading)return;
+    if(!browserBlock.paused&&(!browserBlock.id||t.id===browserBlock.id))return;
+    reset('active');
+  }
+  if(mode!=='active')return;
+  clearPoll();
+  const now=performance.now();
+  if(state?.loading){
+    watch=undefined;
+    loadingSince??=now;
+    if(now-loadingSince>=9000)return halt('stalled',{id:t?.id});
+    return poll();
+  }
+  loadingSince=undefined;
+  if(!t||state.paused)watch=undefined;
+  if(!t)return emit('empty');
+  if(!state.paused){
+    if(!watch||watch.id!==t.id){
+      watch={id:t.id,position:state.position,progressAt:now,checkAt:now+6000,misses:0};
+    }else if(Number.isFinite(state.position)&&state.position!==watch.position){
+      watch.position=state.position;
+      watch.progressAt=now;
+    }else if(now-watch.progressAt>=9000){
+      return halt('stalled',{id:t.id});
+    }
+    checkMedia(watch,now);
+    poll();
+  }
+  emit('state',{item:{type:t.type||'track',id:t.id,name:t.name,artists:t.artists,album:t.album,
+    explicit:t.explicit,duration_ms:state.duration},position:state.position,paused:state.paused,
+    shuffle:state.shuffle,repeat:state.repeat_mode});
+}
 window.onSpotifyWebPlaybackSDKReady=()=>{
   player = new Spotify.Player({name:'Monify Studio', volume:__VOLUME__,
     getOAuthToken:callback=>bridge.postMessage('token').then(callback).catch(()=>emit('authentication_error'))});
-  player.addListener('ready',({device_id})=>emit('ready',{device_id}));
-  player.addListener('not_ready',()=>emit('closed'));
-  for(const event of ['initialization_error','authentication_error','account_error','autoplay_failed','playback_error'])
-    player.addListener(event,()=>emit(event));
-  let timer, generation=0;
-  function report(state){
-    ++generation;
-    if(timer)window.clearTimeout(timer);
-    timer=undefined;
-    const t=state?.track_window?.current_track;
-    if(!t){emit('empty');return}
-    emit('state',{item:{type:t.type||'track',id:t.id,name:t.name,artists:t.artists,album:t.album,
-      explicit:t.explicit,duration_ms:state.duration},position:state.position,paused:state.paused,
-      shuffle:state.shuffle,repeat:state.repeat_mode});
-    if(!state.paused && player.getCurrentState){
-      const expected=generation;
-      timer=window.setTimeout(async()=>{
-        try{
-          const current=await player.getCurrentState();
-          if(expected===generation) report(current);
-        }catch{if(expected===generation) emit('playback_error')}
-      },1000);
-    }
-  }
+  player.addListener('ready',({device_id})=>{
+    if(mode==='blocked')reset('active');
+    emit('ready',{device_id});
+  });
+  player.addListener('not_ready',()=>{reset('blocked');emit('closed')});
+  for(const event of ['initialization_error','authentication_error','account_error'])
+    player.addListener(event,()=>{reset('blocked');emit(event)});
+  player.addListener('autoplay_failed',askForClick);
+  player.addListener('playback_error',()=>{if(mode==='active'){reset('blocked');emit('playback_error')}});
   player.addListener('player_state_changed',report);
   player.connect().then(ok=>{if(!ok)emit('initialization_error')}).catch(()=>emit('initialization_error'));
 };
-window.addEventListener('pagehide',()=>player?.disconnect());
+window.addEventListener('pagehide',()=>{reset('blocked');player?.disconnect()});
 </script>
 <script src="https://sdk.scdn.co/spotify-player.js" onerror="emit('initialization_error')"></script>
 </html>

@@ -121,7 +121,6 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub active: bool,
-    pub computer: bool,
 }
 pub enum Event {
     Local(Vec<Item>),
@@ -135,16 +134,25 @@ pub enum Event {
     Sdk(serde_json::Value),
     Profile(Item),
     Saved(Source, bool, bool),
-    Desktop(Vec<String>, bool),
-    PlaybackFailed(String),
+    Browser(u64, serde_json::Value),
+    PlaybackFailed {
+        device: String,
+        uri: Option<String>,
+        error: String,
+    },
     Devices(Vec<Device>),
     Remote(serde_json::Value),
     LoginFailed(String),
-    SignedIn,
+    SignedIn {
+        missing_scope: bool,
+    },
     SignedOut,
 
-    Playing(Item, bool, u64),
-    Cover(Source, Option<image::RgbaImage>),
+    Cover(Source, Option<CoverData>),
+}
+pub struct CoverData {
+    pub image: image::RgbaImage,
+    pub colors: (u32, u32),
 }
 #[derive(Clone)]
 pub struct Bus(pub Sender<Event>, pub Option<Waker>);
@@ -158,9 +166,23 @@ impl Bus {
     }
 }
 
+pub const FPS_LIMITS: [u16; 6] = [30, 60, 120, 165, 180, 200];
+const DEFAULT_FPS: u16 = 200;
+
+fn read_fps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| FPS_LIMITS.contains(n))
+        .unwrap_or(DEFAULT_FPS))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    #[serde(deserialize_with = "read_fps")]
+    pub fps: u16,
     pub density: usize,
     pub size: usize,
     pub font: usize,
@@ -208,6 +230,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            fps: DEFAULT_FPS,
             density: 1,
             size: 1,
             font: 0,

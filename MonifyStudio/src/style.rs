@@ -65,6 +65,13 @@ impl Skin {
         self
     }
     pub fn new(flat: bool, idx: usize) -> Self {
+        static SKINS: std::sync::LazyLock<[[Skin; COLORS.len()]; 2]> =
+            std::sync::LazyLock::new(|| {
+                std::array::from_fn(|flat| std::array::from_fn(|i| Skin::parse(flat != 0, i)))
+            });
+        SKINS[usize::from(flat)][idx]
+    }
+    fn parse(flat: bool, idx: usize) -> Self {
         let data = if flat {
             include_str!("../themes/spotify.css")
         } else {
@@ -108,18 +115,40 @@ pub struct Canvas<'c> {
     pub mask: u32,
 }
 impl Canvas<'_> {
+    pub fn motion(
+        &mut self,
+        key: impl std::hash::Hash,
+        r: Rect,
+        target: f32,
+        tuning: Tuning,
+    ) -> f32 {
+        if !r.intersects(&self.clip) {
+            return target;
+        }
+        let id = Id::new(("motion", key));
+        if self.c.theme.reduce_motion {
+            self.c.set(id, Spring::new(target));
+            return target;
+        }
+        self.c.animate(id, target, tuning)
+    }
     fn painter(&mut self, clip: Rect) -> rust_glass::Painter<'_> {
         let mut painter = self.c.painter(self.layer, clip);
         painter.mask = self.mask;
         painter
     }
     pub fn glass(&mut self, r: Rect, corner: f32) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         if self.skin.flat {
             self.fill(r, corner, Color::hex(0x151517));
             return;
         }
         let mut g = Glass::new(r, corner, self.skin.material).darkness(1.);
-        if let Some(p) = self.c.input.pointer.filter(|p| r.contains(*p)) {
+        if !self.c.theme.reduce_motion
+            && let Some(p) = self.c.input.pointer.filter(|p| r.contains(*p))
+        {
             g = g.glow(p, 0.14)
         }
         self.painter(self.clip).glass(&g);
@@ -127,9 +156,15 @@ impl Canvas<'_> {
             .stroke(r, corner, 0.75, Color::white(0.15));
     }
     pub fn fill(&mut self, r: Rect, k: f32, col: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         self.painter(self.clip).fill(r, k, col)
     }
     pub fn gradient(&mut self, r: Rect, k: f32, a: Color, b: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         self.painter(self.clip)
             .gradient(r, k, a, b, vec2(0.85, 0.45))
     }
@@ -137,9 +172,15 @@ impl Canvas<'_> {
         self.painter(self.clip).line(a, b, w, col)
     }
     pub fn stroke(&mut self, r: Rect, k: f32, col: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         self.painter(self.clip).stroke(r, k, 1., col)
     }
     pub fn icon(&mut self, r: Rect, size: f32, i: Icon, col: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         self.painter(self.clip).icon(r.center(), size, i, col)
     }
     pub fn image(&mut self, r: Rect, k: f32, id: ImageId) {
@@ -177,6 +218,9 @@ impl Canvas<'_> {
         )
     }
     pub fn middle(&mut self, r: Rect, s: &str, size: f32, col: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         let s = crate::lang::tr(s);
         let l = self
             .c
@@ -204,8 +248,13 @@ impl Canvas<'_> {
     }
     pub fn tool(&mut self, key: &str, r: Rect, icon: Icon, active: bool) -> bool {
         let e = self.hit(key, r, false);
-        if e.hovered {
-            self.fill(r, 22., Color::white(if e.held { 0.20 } else { 0.10 }))
+        let hover = self.motion(("tool", key), r, f32::from(e.hovered), Tuning::SNAP);
+        if hover > 0. {
+            self.fill(
+                r,
+                22.,
+                Color::white(if e.held { 0.20 } else { hover * 0.10 }),
+            )
         }
         self.icon(
             r,
@@ -213,10 +262,8 @@ impl Canvas<'_> {
             icon,
             if active {
                 self.skin.accent
-            } else if e.hovered {
-                self.skin.text
             } else {
-                self.skin.muted
+                self.skin.muted.lerp(self.skin.text, hover)
             },
         );
         e.clicked
@@ -312,6 +359,9 @@ impl Canvas<'_> {
             .x
     }
     pub fn center(&mut self, r: Rect, text: &str, size: f32, weight: Weight, c: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         let text = crate::lang::tr(text);
         let l = self
             .c
@@ -325,6 +375,9 @@ impl Canvas<'_> {
             .text_centered(r, &l, c, 1.)
     }
     pub fn right(&mut self, r: Rect, text: &str, size: f32, c: Color) {
+        if !r.intersects(&self.clip) {
+            return;
+        }
         let text = crate::lang::tr(text);
         let width = self
             .c
@@ -343,17 +396,29 @@ impl Canvas<'_> {
     }
     pub fn play_button(&mut self, id: &str, r: Rect, playing: bool) -> bool {
         let q = self.hit(id, r, false);
+        let hover = self.motion(("play-hover", id), r, f32::from(q.hovered), Tuning::SNAP);
+        let press = self.motion(("play-press", id), r, f32::from(q.held), Tuning::PRESS);
+        let r = if self.c.theme.reduce_motion {
+            r
+        } else {
+            r.expand(hover * 1.4 - press * 2.3)
+        };
         let k = r.height() / 2.;
         let col = if self.skin.flat {
             self.skin.accent
         } else {
             self.skin.accent.lerp(Color::WHITE, 0.38)
         };
-        self.painter(self.clip)
-            .gradient(r, k, col.lerp(Color::WHITE, 0.76), col, vec2(0.12, 1.));
-        if q.hovered {
-            self.fill(r, k, Color::white(0.25))
+        if hover > 0. {
+            self.fill(r.expand(3.), k + 3., col.alpha(0.16 * hover));
         }
+        self.painter(self.clip).gradient(
+            r,
+            k,
+            col.lerp(Color::WHITE, 0.76),
+            col.lerp(Color::WHITE, 0.25 * hover),
+            vec2(0.12, 1.),
+        );
         self.icon(
             r,
             r.height() * 0.59,
@@ -380,47 +445,46 @@ impl Canvas<'_> {
 
 // A small fixed texture avoids evaluating the soft pools of light on every frame.
 pub fn backdrop(ctx: &mut Context, skin: Skin, login: bool) -> ImageId {
-    let (w, h) = (256, 160);
-    let mut px = Vec::with_capacity(w * h * 4);
-    for j in 0..h {
-        let y = j as f32 / (h - 1) as f32;
-        for i in 0..w {
-            let x = i as f32 / (w - 1) as f32;
-            let pool = |cx: f32, cy: f32, rx: f32, ry: f32| {
-                (-((x - cx) / rx).powi(2) - ((y - cy) / ry).powi(2)).exp()
-            };
-            let c = if login {
-                let base = Color::hex(0x090911).lerp(Color::hex(0x211c37), (1. - y).powf(1.7));
-                base.lerp(Color::hex(0x523891), 0.71 * pool(0.66, 0.04, 0.45, 0.42))
-            } else {
+    const W: usize = 256;
+    const H: usize = 160;
+    // Geometry is constant across albums. Generate it once, then only tint
+    // the mask when artwork changes.
+    static MASK: std::sync::LazyLock<Vec<f32>> = std::sync::LazyLock::new(|| {
+        (0..W * H)
+            .map(|i| {
+                let x = (i % W) as f32 / (W - 1) as f32;
+                let y = (i / W) as f32 / (H - 1) as f32;
+                let pool = |cx: f32, cy: f32, rx: f32, ry: f32| {
+                    (-((x - cx) / rx).powi(2) - ((y - cy) / ry).powi(2)).exp()
+                };
                 let deep = 1.34 * pool(0.50, 0.39, 0.145, 0.165)
                     + 1.22 * pool(0.30, 0.595, 0.124, 0.185)
                     + 1.20 * pool(0.71, 0.60, 0.119, 0.18)
                     + 0.72 * pool(0.52, 0.53, 0.23, 0.22);
-                skin.top.lerp(
-                    skin.bottom,
-                    (deep.min(1.) + 0.1 * (1. - 2. * y).powi(2)).min(1.0),
-                )
-            };
+                (deep + 0.1 * (1. - 2. * y).powi(2)).min(1.)
+            })
+            .collect()
+    });
+    let mut px = Vec::with_capacity(W * H * 4);
+    if login {
+        for j in 0..H {
+            let y = j as f32 / (H - 1) as f32;
+            let base = Color::hex(0x090911).lerp(Color::hex(0x211c37), (1. - y).powf(1.7));
+            for i in 0..W {
+                let x = i as f32 / (W - 1) as f32;
+                let pool = (-((x - 0.66) / 0.45).powi(2) - ((y - 0.04) / 0.42).powi(2)).exp();
+                let c = base.lerp(Color::hex(0x523891), 0.71 * pool);
+                px.extend(c.to_array().map(|v| (v * 255.).round() as u8));
+            }
+        }
+    } else {
+        for &t in MASK.iter() {
+            let c = skin.top.lerp(skin.bottom, t);
             px.extend(c.to_array().map(|v| (v * 255.).round() as u8));
         }
     }
-    ctx.add_image(w as u32, h as u32, px)
+    ctx.add_image(W as u32, H as u32, px)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn css_values() {
-        let g = Skin::new(false, 0);
-        assert_eq!((g.gap, g.row, g.radius, g.side), (12., 48., 20., 304.));
-        assert_eq!(Skin::new(true, 0).side, 320.);
-        for i in 1..COLORS.len() {
-            assert_ne!(Skin::new(false, i).accent.to_hex(), g.accent.to_hex())
-        }
-    }
-}
-
 // Quantize the artwork in a small RGB histogram. Saturation breaks ties with borders.
 pub fn colors(img: &image::RgbaImage) -> (u32, u32) {
     let mut bins = [(0u32, [0u32; 3]); 512];
@@ -452,4 +516,18 @@ pub fn colors(img: &image::RgbaImage) -> (u32, u32) {
         })
     };
     (tint(a, 73), tint(b, 37))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn css_values() {
+        let g = Skin::new(false, 0);
+        assert_eq!((g.gap, g.row, g.radius, g.side), (12., 48., 20., 304.));
+        assert_eq!(Skin::new(true, 0).side, 320.);
+        for i in 1..COLORS.len() {
+            assert_ne!(Skin::new(false, i).accent.to_hex(), g.accent.to_hex())
+        }
+    }
 }

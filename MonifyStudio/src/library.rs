@@ -1,6 +1,8 @@
 use super::*;
 use crate::ui::badge;
 use Weight::{Bold, Regular, Semibold};
+use std::sync::Arc;
+
 const CATEGORIES: [(Kind, &str); 8] = [
     (Kind::All, "Tümü"),
     (Kind::Song, "Şarkılar"),
@@ -35,12 +37,130 @@ fn heading(u: &mut Canvas, b: Rect, y: f32, name: &str) -> f32 {
     );
     y + 37.
 }
+// Natural-order pages borrow from Studio. Only a filtered or sorted view
+// needs an index, and changing scroll position never rebuilds that index.
+#[derive(Clone)]
+pub(super) struct Rows {
+    page: Page,
+    order: Option<Arc<[usize]>>,
+    pub(super) len: usize,
+}
+#[derive(Default)]
+pub(super) struct LibraryCache {
+    current: Option<(usize, usize, Rows)>,
+}
+impl LibraryCache {
+    pub(super) fn clear(&mut self) {
+        self.current = None;
+    }
+}
+impl Rows {
+    fn source<'a>(app: &'a Studio, page: &Page) -> &'a [Item] {
+        match page {
+            Page::Local | Page::Favorites => &app.local,
+            Page::Queue => &app.deck.queue,
+            Page::Spotify(f) => app.feed_items(f),
+            _ => &[],
+        }
+    }
+    pub(super) fn natural(app: &Studio, page: Page) -> Self {
+        let len = Self::source(app, &page).len();
+        Self {
+            page,
+            len,
+            order: None,
+        }
+    }
+    pub(super) fn indexed(page: Page, order: Vec<usize>) -> Self {
+        Self {
+            page,
+            len: order.len(),
+            order: Some(order.into()),
+        }
+    }
+    fn results(app: &mut Studio) -> Self {
+        let page = &app.page;
+        let sort = if matches!(page, Page::Spotify(Feed::Collection(_))) {
+            app.sort
+        } else {
+            0
+        };
+        if sort == 0 && *page != Page::Favorites {
+            return Self::natural(app, page.clone());
+        }
+        let items = Self::source(app, page);
+        if let Some((count, key, rows)) = &app.library_cache.current
+            && *count == items.len()
+            && *key == sort
+            && rows.page == *page
+        {
+            return rows.clone();
+        }
+        let mut order: Vec<_> = if *page == Page::Favorites {
+            let saved: HashSet<_> = app.prefs.favorites.iter().collect();
+            (0..items.len())
+                .filter(|&i| matches!(&items[i].source, Source::File(p) if saved.contains(p)))
+                .collect()
+        } else {
+            (0..items.len()).collect()
+        };
+        match sort {
+            1 => order.sort_by_cached_key(|&i| items[i].title.to_lowercase()),
+            2 => order.sort_by_cached_key(|&i| items[i].detail.to_lowercase()),
+            3 => order.sort_by_key(|&i| items[i].duration),
+            _ => (),
+        }
+        let rows = Self::indexed(page.clone(), order);
+        app.library_cache.current = Some((items.len(), sort, rows.clone()));
+        rows
+    }
+    fn index(&self, i: usize) -> usize {
+        self.order.as_ref().map_or(i, |order| order[i])
+    }
+    fn iter<'a>(&'a self, app: &'a Studio) -> impl Iterator<Item = &'a Item> {
+        let items = Self::source(app, &self.page);
+        (0..self.len).map(move |i| &items[self.index(i)])
+    }
+    pub(super) fn item<'a>(&self, app: &'a Studio, i: usize) -> &'a Item {
+        &Self::source(app, &self.page)[self.index(i)]
+    }
+    pub(super) fn cover(&self, app: &mut Studio, i: usize) -> Option<ImageId> {
+        let t = self.item(app, i);
+        if let Some(image) = app.covers.get(&t.source) {
+            *image
+        } else if t.file() || !t.art.is_empty() {
+            app.cover(&t.clone())
+        } else {
+            None
+        }
+    }
+    pub(super) fn select(&self, app: &mut Studio, i: usize) {
+        let t = self.item(app, i).clone();
+        if t.playable() && t.available {
+            let tracks = self
+                .iter(app)
+                .filter(|a| a.playable() && a.file() == t.file())
+                .cloned()
+                .collect();
+            app.deck.queue = tracks;
+            if let Some(index) = app.deck.queue.iter().position(|v| v.source == t.source) {
+                app.play(index)
+            }
+        } else {
+            app.select(t, &[]);
+        }
+    }
+}
+
+fn visible(clip: Rect, y: f32, step: f32, count: usize) -> std::ops::Range<usize> {
+    let start = ((clip.top() - y) / step).floor() as usize;
+    let end = ((clip.bottom() - y) / step).ceil() as usize;
+    start.min(count)..end.min(count)
+}
+
 impl Studio {
-    pub(super) fn items(&self, f: &Feed) -> Vec<Item> {
-        self.feeds
-            .get(f)
-            .map(|p| p.items.clone())
-            .unwrap_or_default()
+    pub(super) fn feed_items(&self, f: &Feed) -> &[Item] {
+        self.feeds.get(f).map_or(&[], |p| p.items.as_slice())
     }
     pub(super) fn filters(&mut self, u: &mut Canvas, b: Rect) -> f32 {
         let Page::Spotify(Feed::Search(q, active)) = self.page.clone() else {
@@ -48,11 +168,12 @@ impl Studio {
         };
         let mut x = b.left();
         let mut y = b.top();
-        let words = CATEGORIES.iter().map(|(_, t)| u.words(t, 13.)).sum::<f32>();
+        let widths = CATEGORIES.map(|(_, t)| u.words(t, 13.));
+        let words = widths.iter().sum::<f32>();
         let pad =
             ((b.width() - words - 7. * if b.width() < 730. { 4. } else { 8. }) / 8.).clamp(5., 25.);
-        for (k, title) in CATEGORIES {
-            let width = u.words(title, 13.) + pad;
+        for ((k, title), text_width) in CATEGORIES.into_iter().zip(widths) {
+            let width = text_width + pad;
             if x + width > b.right() + 0.5 {
                 x = b.left();
                 y += 37.;
@@ -95,10 +216,10 @@ impl Studio {
             } else {
                 (Feed::Books, Kind::Book, "Sesli kitapların")
             };
-            let items = self.items(&f);
+            let items = Rows::natural(self, Page::Spotify(f.clone()));
             y = heading(u, b, y, title);
             y = self.grid(u, b, y, &items, false);
-            if items.is_empty() && self.feeds.get(&f).is_some_and(|a| !a.busy) {
+            if items.len == 0 && self.feeds.get(&f).is_some_and(|a| !a.busy) {
                 u.text(
                     rect(b.left(), y, b.width(), 32.),
                     "Kitaplığında erişilebilir bir kayıt yok.",
@@ -121,26 +242,29 @@ impl Studio {
             }
             return self.tail(u, b, y, &f);
         }
-        let lists = self.items(&Feed::Lists);
-        let recent = self.items(&Feed::Recent);
-        let top = self.items(&Feed::Top);
-        let new = self.items(&Feed::New);
         if self.home_tab == 0 {
-            let mut quick = Vec::new();
-            let mut seen = HashSet::new();
-            for item in lists
-                .iter()
-                .take(4)
-                .chain(recent.iter().take(1))
-                .chain(lists.iter().skip(4))
-                .chain(recent.iter())
-                .chain(top.iter())
-            {
-                if seen.insert(item.source.clone()) {
-                    quick.push(Some(item.clone()))
-                }
-                if quick.len() == 9 {
-                    break;
+            let mut quick = Vec::with_capacity(10);
+            let mut seen = HashSet::with_capacity(9);
+            'feeds: for (feed, start, limit) in [
+                (Feed::Lists, 0, 4),
+                (Feed::Recent, 0, 1),
+                (Feed::Lists, 4, usize::MAX),
+                (Feed::Recent, 1, usize::MAX),
+                (Feed::Top, 0, usize::MAX),
+            ] {
+                let rows = Rows::natural(self, Page::Spotify(feed));
+                for (i, item) in Rows::source(self, &rows.page)
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(limit)
+                {
+                    if seen.insert(&item.source) {
+                        quick.push(Some((rows.clone(), i)));
+                        if quick.len() == 9 {
+                            break 'feeds;
+                        }
+                    }
                 }
             }
             quick.insert(quick.len().min(2), None);
@@ -157,11 +281,14 @@ impl Studio {
                     continue;
                 }
                 let q = u.hit(("quick", i), r, false);
-                u.fill(r, 10., Color::white(if q.hovered { 0.17 } else { 0.085 }));
+                let glow = u.motion(("quick-hover", i), r, f32::from(q.hovered), Tuning::SNAP);
+                u.fill(r, 10., Color::white(0.085 * (1. + glow)));
                 let a = rect(r.left() + 4., r.top() + 4., 48., 48.);
-                let (name, subtitle) = if let Some(t) = t {
-                    self.art(u, t, a);
-                    (t.title.as_str(), t.detail.as_str())
+                let (name, subtitle) = if let Some((rows, index)) = t {
+                    let image = rows.cover(self, *index);
+                    let item = rows.item(self, *index);
+                    Self::paint_art(u, item, a, image);
+                    (item.title.as_str(), item.detail.as_str())
                 } else {
                     u.note(a, true);
                     ("Beğenilenler", "Koleksiyon")
@@ -181,8 +308,9 @@ impl Studio {
                     s.muted,
                 );
                 if q.clicked {
-                    if let Some(t) = t {
-                        self.select(t.clone(), std::slice::from_ref(t))
+                    if let Some((rows, index)) = t {
+                        let item = rows.item(self, *index).clone();
+                        self.select(item.clone(), std::slice::from_ref(&item))
                     } else {
                         self.go(Page::Spotify(Feed::Likes))
                     }
@@ -191,20 +319,21 @@ impl Studio {
             y += quick.len().div_ceil(cols) as f32 * 63.5 + 20.;
         }
         let sections = [
-            ("En çok dinlediklerin", Feed::Top, top),
-            ("Son dinlenenler", Feed::Recent, recent),
-            ("Yeni çıkanlar", Feed::New, new),
-            ("Çalma listelerin", Feed::Lists, lists),
+            ("En çok dinlediklerin", Feed::Top),
+            ("Son dinlenenler", Feed::Recent),
+            ("Yeni çıkanlar", Feed::New),
+            ("Çalma listelerin", Feed::Lists),
         ];
         let mut any = false;
-        for (title, f, items) in sections {
-            if items.is_empty() {
+        for (title, f) in sections {
+            if self.feed_items(&f).is_empty() {
                 continue;
             }
             any = true;
             if self.all_button(u, b, y, title) {
-                self.go(Page::Spotify(f))
+                self.go(Page::Spotify(f.clone()))
             }
+            let items = Rows::natural(self, Page::Spotify(f));
             y = heading(u, b, y, title);
             y = self.grid(u, b, y, &items, true) + 25.;
         }
@@ -230,6 +359,9 @@ impl Studio {
     }
     fn all_button(&self, u: &mut Canvas, b: Rect, y: f32, title: &str) -> bool {
         let r = rect(b.right() - 112., y, 112., 30.);
+        if !r.intersects(&u.clip) {
+            return false;
+        }
         let q = u.hit(("all", title), r, false);
         u.middle(
             r,
@@ -397,8 +529,8 @@ impl Studio {
         }
         y + 146.
     }
-    fn grid(&mut self, u: &mut Canvas, b: Rect, y: f32, items: &[Item], one: bool) -> f32 {
-        if items.is_empty() {
+    fn grid(&mut self, u: &mut Canvas, b: Rect, y: f32, items: &Rows, one: bool) -> f32 {
+        if items.len == 0 {
             return y;
         }
         let s = u.skin;
@@ -407,19 +539,30 @@ impl Studio {
         let pitch = (b.width() + gap) / n as f32;
         let side = pitch - gap;
         let high = side + 64.;
-        for (i, t) in items
-            .iter()
-            .take(if one { n } else { items.len() })
-            .enumerate()
-        {
+        let rows = if one { 1 } else { items.len.div_ceil(n) };
+        let visible = visible(u.clip, y, high, rows);
+        for i in visible.start * n..(visible.end * n).min(items.len) {
             let x = b.left() + pitch * (i % n) as f32;
             let y = y + high * (i / n) as f32;
             let r = rect(x, y, side, side + 50.);
             if !r.intersects(&u.clip) {
                 continue;
             }
-            let hover = u.hit(("grid", i, &t.source, y.round() as i32), r, false);
-            self.art(u, t, rect(x, y, side, side));
+            let image = items.cover(self, i);
+            let t = items.item(self, i);
+            let key = (i, &items.page, &t.source);
+            let hover = u.hit(("grid", key), r, false);
+            let lift = u.motion(("lift", key), r, f32::from(hover.hovered), Tuning::SNAP);
+            let dy = if u.c.theme.reduce_motion {
+                0.
+            } else {
+                -3. * lift
+            };
+            let art = rect(x, y + dy, side, side);
+            if lift > 0. {
+                u.fill(art.expand(3.), s.cover + 3., s.accent.alpha(0.24 * lift));
+            }
+            Self::paint_art(u, t, art, image);
             let on = self
                 .deck
                 .current
@@ -444,17 +587,15 @@ impl Studio {
                 s.muted,
             );
             if hover.clicked {
-                self.select(t.clone(), items)
+                // Navigation can evict the old search from the feed cache.
+                items.select(self, i);
+                break;
             }
         }
-        y + if one {
-            1.
-        } else {
-            items.len().div_ceil(n) as f32
-        } * high
+        y + rows as f32 * high
     }
-    fn table(&mut self, u: &mut Canvas, b: Rect, y: f32, items: &[Item]) -> f32 {
-        if items.is_empty() {
+    fn table(&mut self, u: &mut Canvas, b: Rect, y: f32, items: &Rows) -> f32 {
+        if items.len == 0 {
             return y;
         }
         let s = u.skin;
@@ -479,12 +620,10 @@ impl Studio {
         u.right(rect(duration - 60., y, 60., 23.), "Süre", 11.5, s.muted);
         let height = s.row - 1.8;
         let y = y + 23.;
-        let start = ((u.clip.top() - y).max(0.) / height) as usize;
-        for (i, t) in items.iter().enumerate().skip(start) {
+        for i in visible(u.clip, y, height, items.len) {
+            let image = items.cover(self, i);
+            let t = items.item(self, i);
             let top = y + height * i as f32;
-            if top > u.clip.bottom() {
-                break;
-            }
             let row = rect(x, top, b.width(), height);
             let current = self
                 .deck
@@ -493,7 +632,6 @@ impl Studio {
                 .is_some_and(|a| a.source == t.source);
             let q = u.hit(("track", i, &t.source), row, false);
             let action = rect(row.right() - 36., row.center().y - 16., 32., 32.);
-            let copy = t.link();
             let share = q.hovered || u.c.input.pointer.is_some_and(|p| row.contains(p));
             if share {
                 u.fill(row, 9., Color::white(0.085))
@@ -515,7 +653,7 @@ impl Studio {
             } else {
                 u.center(ix, &(i + 1).to_string(), 12.5, Regular, s.muted)
             }
-            self.art(u, t, rect(x + 40., row.center().y - 18., 36., 36.));
+            Self::paint_art(u, t, rect(x + 40., row.center().y - 18., 36., 36.), image);
             let main = if current {
                 s.accent
             } else if t.available {
@@ -565,8 +703,9 @@ impl Studio {
                 sub,
             );
             if share
-                && let Some(url) = copy
+                && !t.file()
                 && u.tool(&format!("copy-{i}"), action, Icon::Copy, false)
+                && let Some(url) = t.link()
             {
                 u.c.copy_text(url);
                 self.notice = Some("Spotify bağlantısı kopyalandı.".into())
@@ -577,11 +716,11 @@ impl Studio {
                 } else if self.page == Page::Queue {
                     self.play(i)
                 } else {
-                    self.select(t.clone(), items)
+                    items.select(self, i)
                 }
             }
         }
-        y + height * items.len() as f32
+        y + height * items.len as f32
     }
     fn tail(&mut self, u: &mut Canvas, b: Rect, y: f32, f: &Feed) -> f32 {
         let Some(p) = self.feeds.get(f) else { return y };
@@ -624,42 +763,50 @@ impl Studio {
         u: &mut Canvas,
         b: Rect,
         parent: &Item,
-        items: &[Item],
+        items: &Rows,
         more: bool,
     ) -> f32 {
         let s = u.skin;
         let y = b.top();
+        if y + 211. <= u.clip.top() || y >= u.clip.bottom() {
+            return y + 211.;
+        }
         let x = b.left() + 150.;
         let w = b.width() - 150.;
         self.art(u, parent, rect(b.left(), y, 127., 127.));
         u.text(rect(x, y - 1., w, 39.), &parent.title, 28., Bold, s.text);
-        let minutes = items.iter().map(|i| i.duration).sum::<u64>() / 60000;
-        let duration = if minutes > 59 {
-            format!("{} sa {} dk", minutes / 60, minutes % 60)
-        } else {
-            format!("{minutes} dk")
-        };
-        let detail = if items.is_empty() || !items[0].playable() {
+        let detail = if items.len == 0 || !items.item(self, 0).playable() {
             parent.detail.clone()
         } else if more {
-            format!("{}  ·  {}+ parça", parent.detail, items.len())
+            format!("{}  ·  {}+ parça", parent.detail, items.len)
         } else {
-            format!("{}  ·  {} parça  ·  {duration}", parent.detail, items.len())
+            let minutes = Rows::source(self, &items.page)
+                .iter()
+                .map(|i| i.duration)
+                .sum::<u64>()
+                / 60000;
+            let duration = if minutes > 59 {
+                format!("{} sa {} dk", minutes / 60, minutes % 60)
+            } else {
+                format!("{minutes} dk")
+            };
+            format!("{}  ·  {} parça  ·  {duration}", parent.detail, items.len)
         };
         u.text(rect(x, y + 38., w, 22.), &detail, 13.4, Regular, s.muted);
         let mut pos = x;
-        if let Some(first) = items.iter().find(|t| t.playable() && t.available) {
+        let first = items.iter(self).position(|t| t.playable() && t.available);
+        if let Some(first) = first {
             let playing = !self.deck.paused
                 && self
                     .deck
                     .current
                     .as_ref()
-                    .is_some_and(|c| items.iter().any(|t| t.source == c.source));
+                    .is_some_and(|c| items.iter(self).any(|t| t.source == c.source));
             if u.play_button("collection-play", rect(pos, y + 85., 42., 42.), playing) {
                 if playing {
                     self.toggle()
                 } else {
-                    self.select(first.clone(), items)
+                    items.select(self, first)
                 }
             }
             if u.tool(
@@ -703,7 +850,7 @@ impl Studio {
             self.notice = Some("Bağlantı kopyalandı.".into())
         }
         let names = items
-            .iter()
+            .iter(self)
             .filter_map(|i| (!i.detail.is_empty()).then_some(i.detail.as_str()))
             .take(3)
             .collect::<Vec<_>>()
@@ -740,18 +887,10 @@ impl Studio {
     pub(super) fn results(&mut self, u: &mut Canvas, b: Rect) -> f32 {
         let s = u.skin;
         let mut y = b.top();
-        let (title, mut items, feed) = match &self.page {
-            Page::Local => ("Dosyalar", self.local.clone(), None),
-            Page::Favorites => (
-                "Beğenilenler",
-                self.local
-                    .iter()
-                    .filter(|t| self.favorite(t))
-                    .cloned()
-                    .collect(),
-                None,
-            ),
-            Page::Queue => ("Çalma sırası", self.deck.queue.clone(), None),
+        let (title, feed) = match &self.page {
+            Page::Local => ("Dosyalar", None),
+            Page::Favorites => ("Beğenilenler", None),
+            Page::Queue => ("Çalma sırası", None),
             Page::Spotify(f) if self.logged => {
                 let title = match &f {
                     Feed::Likes => "Beğenilen şarkılar",
@@ -765,10 +904,11 @@ impl Studio {
                     Feed::Collection(_) => "",
                     Feed::Lookup(_) => "Spotify",
                 };
-                (title, self.items(f), Some(f.clone()))
+                (title, Some(f.clone()))
             }
             _ => return self.guest_page(u, b),
         };
+        let items = Rows::results(self);
         if let Some(Feed::Search(q, Kind::All)) = &feed {
             for k in [
                 Kind::Song,
@@ -777,17 +917,21 @@ impl Studio {
                 Kind::List,
                 Kind::Show,
             ] {
-                let picks = items
-                    .iter()
-                    .filter(|t| category(t) == k)
-                    .take(if k == Kind::Song { 5 } else { 10 })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if picks.is_empty() {
+                let picks = Rows::indexed(
+                    items.page.clone(),
+                    items
+                        .iter(self)
+                        .enumerate()
+                        .filter_map(|(i, t)| (category(t) == k).then_some(i))
+                        .take(if k == Kind::Song { 5 } else { 10 })
+                        .collect(),
+                );
+                if picks.len == 0 {
                     continue;
                 }
                 if self.all_button(u, b, y, label(k)) {
-                    self.go(Page::Spotify(Feed::Search(q.clone(), k)))
+                    self.go(Page::Spotify(Feed::Search(q.clone(), k)));
+                    return y;
                 }
                 y = heading(u, b, y, label(k));
                 y = if k == Kind::Song {
@@ -795,6 +939,9 @@ impl Studio {
                 } else {
                     self.grid(u, b, y, &picks, true)
                 } + 21.;
+                if self.page != items.page {
+                    return y;
+                }
             }
             return self.tail(u, b, y, feed.as_ref().unwrap());
         }
@@ -817,12 +964,6 @@ impl Studio {
                 spotify::open(url.as_str());
             }
             y += 50.;
-        }
-        match self.sort {
-            1 => items.sort_by_cached_key(|t| t.title.to_lowercase()),
-            2 => items.sort_by_cached_key(|t| t.detail.to_lowercase()),
-            3 => items.sort_by_key(|t| t.duration),
-            _ => (),
         }
         if let Some(Feed::Collection(key)) = &feed
             && let Some(parent) = self.names.get(key).cloned()
@@ -859,11 +1000,12 @@ impl Studio {
                     false,
                 )
             {
-                self.feed(f.clone(), false)
+                self.feed(f.clone(), false);
+                return self.tail(u, b, y + 58., f);
             }
             y += 58.;
         }
-        if items.first().is_some_and(|t| t.playable()) {
+        if items.len > 0 && items.item(self, 0).playable() {
             y = self.table(u, b, y, &items)
         } else {
             y = self.grid(u, b, y, &items, false)
@@ -871,7 +1013,7 @@ impl Studio {
         if let Some(f) = &feed {
             return self.tail(u, b, y, f);
         }
-        if items.is_empty() {
+        if items.len == 0 {
             let message = match self.page {
                 Page::Local => "Müzik dosyalarını buraya sürükle veya Finder’dan seç.",
                 Page::Favorites => "Yerel parçaları kalp düğmesiyle buraya ekleyebilirsin.",
@@ -896,5 +1038,108 @@ impl Studio {
             y += 105.;
         }
         y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(title: &str) -> Item {
+        Item {
+            source: Source::Track(title.into()),
+            title: title.into(),
+            detail: "Artist".into(),
+            duration: 130000,
+            art: String::new(),
+            album: String::new(),
+            explicit: false,
+            available: true,
+        }
+    }
+
+    #[test]
+    fn viewport_visits_only_intersecting_rows_even_deep_in_a_large_list() {
+        let clip = rect(0., 100., 900., 260.);
+        assert_eq!(visible(clip, -399_900., 40., 100_000), 10_000..10_007);
+        assert_eq!(visible(clip, 20., 40., 10), 2..9);
+        assert!(visible(clip, 360., 40., 100).is_empty());
+        assert!(visible(clip, -9999., 40., 100).is_empty());
+    }
+
+    #[test]
+    fn sorted_collections_reuse_the_index_and_grow_without_reordering_source_items() {
+        let mut app = Studio::new(Prefs::default());
+        let f = Feed::Collection(Source::Album("a".into()));
+        app.page = Page::Spotify(f.clone());
+        app.feeds.entry(f.clone()).or_default().items = vec![track("B"), track("A")];
+        let natural = Rows::results(&mut app);
+        assert!(natural.order.is_none());
+        assert!(std::ptr::eq(natural.item(&app, 0), &app.feeds[&f].items[0]));
+        app.sort = 1;
+        let by_title = Rows::results(&mut app);
+        let same = Rows::results(&mut app);
+        assert!(Arc::ptr_eq(
+            by_title.order.as_ref().unwrap(),
+            same.order.as_ref().unwrap()
+        ));
+        assert_eq!(by_title.item(&app, 0).title, "A");
+        assert_eq!(app.feeds[&f].items[0].title, "B");
+        app.feeds.get_mut(&f).unwrap().items.push(track("0"));
+        let next = Rows::results(&mut app);
+        assert_eq!(next.item(&app, 0).title, "0");
+        app.sort = 0;
+        assert_eq!(Rows::results(&mut app).item(&app, 0).title, "B");
+    }
+
+    #[test]
+    fn clicking_a_filtered_view_builds_the_queue_in_display_order() {
+        let mut app = Studio::new(Prefs::default());
+        let (tx, rx) = mpsc::channel();
+        app.session = Some(tx);
+        app.logged = true;
+        app.ready = true;
+        let f = Feed::Search("test".into(), Kind::All);
+        app.feeds.entry(f.clone()).or_default().items =
+            vec![track("A"), track("B"), track("C"), track("D")];
+        let view = Rows::indexed(Page::Spotify(f), vec![2, 0, 3]);
+        view.select(&mut app, 1);
+        assert_eq!(app.deck.pos, 1);
+        assert_eq!(
+            app.deck
+                .queue
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["C", "A", "D"]
+        );
+        assert!(
+            matches!(rx.try_recv(),Ok(Action::Play(ids)) if ids==["spotify:track:A","spotify:track:D"])
+        );
+    }
+
+    #[test]
+    fn local_favorites_keep_file_order_and_queue_always_uses_current_entries() {
+        let mut app = Studio::new(Prefs::default());
+        app.page = Page::Favorites;
+        app.local = ["1", "2", "3"]
+            .map(|n| Item {
+                source: Source::File(n.into()),
+                ..track(n)
+            })
+            .into();
+        app.prefs.favorites = vec!["3".into(), "2".into()];
+        let favorites = Rows::results(&mut app);
+        assert_eq!(favorites.item(&app, 0).title, "2");
+        assert_eq!(favorites.len, 2);
+        app.prefs.favorites = vec!["1".into(), "3".into()];
+        app.library_cache.clear();
+        assert_eq!(Rows::results(&mut app).item(&app, 0).title, "1");
+        app.page = Page::Queue;
+        app.deck.queue = vec![track("A")];
+        let queue = Rows::results(&mut app);
+        assert_eq!(queue.item(&app, 0).title, "A");
+        app.deck.queue[0] = track("B");
+        assert_eq!(Rows::results(&mut app).item(&app, 0).title, "B");
     }
 }

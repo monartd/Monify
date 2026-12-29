@@ -207,6 +207,7 @@ pub(super) fn render() -> Result<(), String> {
         ),
         ("kesfet", Page::Browse),
         ("ayarlar", Page::Settings),
+        ("oynatici", Page::Devices),
         ("temalar", Page::Themes),
         ("fx", Page::Fx),
         ("dar", Page::Home),
