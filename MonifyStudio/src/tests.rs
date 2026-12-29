@@ -51,10 +51,10 @@ fn narrow_view_and_scroll() {
     assert_eq!(app.page, Page::Fx);
     step(&mut h, &mut app, &[Input::PointerMoved(vec2(431., 348.))]);
     step(&mut h, &mut app, &[Input::Scroll(vec2(0., -160.))]);
-    assert!(app.scroll > 0.);
+    assert!(app.scroll.offset() > 0.);
     click(&mut h, &mut app, 96., 485.);
     assert_eq!(app.page, Page::Settings);
-    assert_eq!(app.scroll, 0.);
+    assert_eq!(app.scroll.offset(), 0.);
 }
 
 fn item(n: u64) -> Item {
@@ -161,6 +161,22 @@ fn device_silence() {
     thread::sleep(Duration::from_millis(280));
     assert!(player.position_ms() >= 800);
     d.stop();
+    let mut app = Studio::new(Prefs {
+        level: 0.,
+        ..Default::default()
+    });
+    let t = Item::local(path.clone()).unwrap();
+    app.deck.queue = vec![t.clone(), t];
+    app.play(0);
+    let mut ctx = Context::new();
+    let start = Instant::now();
+    while app.deck.pos == 0 && start.elapsed() < Duration::from_secs(4) {
+        app.events(&mut ctx);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.deck.pos, 1);
+    assert!(app.deck.player.as_ref().unwrap().is_mixing());
+    app.deck.stop();
     let _ = std::fs::remove_file(path);
 }
 #[test]
@@ -474,8 +490,8 @@ fn large_library_frame_times() {
         let mut ui = vec![];
         let mut wall = vec![];
         for n in 0..112 {
-            app.scroll = 6. * n as f32;
-            app.side_scroll = 2. * n as f32;
+            app.scroll.jump(6. * n as f32);
+            app.side_scroll.jump(2. * n as f32);
             let start = Instant::now();
             h.step(&mut app, 1. / 200., &[]);
             if n >= 12 {
@@ -553,4 +569,198 @@ fn album_fades_finish_and_respect_reduced_motion() {
     app.colors.insert(t.source, (0x0000ff, 0x000011));
     step(&mut h, &mut app, &[]);
     assert!(app.fading.is_none());
+}
+
+#[test]
+fn wheel_and_trackpad_scroll_independently_and_stop_on_navigation() {
+    let mut h = Headless::new(1280, 800, 1.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        ..Default::default()
+    });
+    app.local = (0..120).map(item).collect();
+    app.page = Page::Local;
+    step(&mut h, &mut app, &[]);
+    step(
+        &mut h,
+        &mut app,
+        &[
+            Input::PointerMoved(vec2(641., 350.)),
+            Input::Scroll(vec2(0., -56.)),
+        ],
+    );
+    let initial = app.scroll.offset();
+    assert!(initial > 0. && initial < 56. && h.ctx.wants_repaint());
+    assert_eq!(app.side_scroll.offset(), 0.);
+    step(
+        &mut h,
+        &mut app,
+        &[
+            Input::PointerMoved(vec2(90., 490.)),
+            Input::PreciseScroll(vec2(0., -24.)),
+        ],
+    );
+    assert!(app.scroll.offset() > initial);
+    assert!(app.side_scroll.offset() > 0. && app.side_scroll.offset() < 24.);
+    app.go(Page::Settings);
+    for _ in 0..20 {
+        step(&mut h, &mut app, &[])
+    }
+    assert_eq!(app.scroll.offset(), 0.);
+    assert_eq!(app.side_scroll.offset(), 24.);
+    app.prefs.reduce = true;
+    step(
+        &mut h,
+        &mut app,
+        &[
+            Input::PointerMoved(vec2(641., 350.)),
+            Input::Scroll(vec2(0., -56.)),
+        ],
+    );
+    assert_eq!(app.scroll.offset(), 56.);
+    assert!(!app.scroll.moving());
+}
+
+#[test]
+fn scrollbar_drag_keeps_the_grab_point_and_stops_on_release() {
+    let mut h = Headless::new(1280, 800, 1.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        ..Default::default()
+    });
+    app.page = Page::Settings;
+    step(&mut h, &mut app, &[]);
+    step(&mut h, &mut app, &[Input::PointerMoved(vec2(1264., 102.))]);
+    step(&mut h, &mut app, &[Input::PointerDown]);
+    step(&mut h, &mut app, &[]);
+    assert_eq!(app.scroll.offset(), 0.);
+    step(&mut h, &mut app, &[Input::PointerMoved(vec2(1264., 200.))]);
+    let dragged = app.scroll.offset();
+    assert!(dragged > 0.);
+    step(&mut h, &mut app, &[Input::PointerUp]);
+    step(&mut h, &mut app, &[Input::PointerMoved(vec2(1264., 250.))]);
+    assert_eq!(app.scroll.offset(), dragged);
+    assert!(!app.scroll.moving());
+}
+
+/// Compare the same wheel input with and without smoothing at a fixed 60 Hz.
+#[test]
+#[ignore = "offline scrolling benchmark"]
+fn large_library_scroll_steps() {
+    let mut h = Headless::new(2868, 1720, 2.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        ..Default::default()
+    });
+    app.page = Page::Local;
+    app.local = (0..5000).map(item).collect();
+    step(&mut h, &mut app, &[Input::PointerMoved(vec2(500., 350.))]);
+    for reduce in [true, false] {
+        app.prefs.reduce = reduce;
+        app.scroll.jump(0.);
+        let mut peak = 0_f32;
+        let mut changed = 0;
+        let mut times = Vec::new();
+        for n in 0..120 {
+            let before = app.scroll.offset();
+            if n % 4 == 0 {
+                step(&mut h, &mut app, &[Input::Scroll(vec2(0., -56.))]);
+            } else {
+                step(&mut h, &mut app, &[]);
+            }
+            let delta = app.scroll.offset() - before;
+            assert!(delta >= 0.);
+            peak = peak.max(delta);
+            changed += usize::from(delta > 0.);
+            times.push(h.info.ui_ms);
+        }
+        for _ in 0..24 {
+            step(&mut h, &mut app, &[]);
+        }
+        assert_eq!(app.scroll.offset(), 1680.);
+        assert!(!app.scroll.moving());
+        times.sort_by(f32::total_cmp);
+        println!(
+            "smooth={} peak={peak:.2} pt changed={changed}/120 UI p95={:.3} ms",
+            !reduce, times[113]
+        );
+        if !reduce {
+            assert!(peak < 28. && changed == 120);
+        }
+    }
+}
+
+#[test]
+fn same_name_profiles_are_distinct_and_open_inside_monify() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    let mut h = Headless::new(1434, 860, 1.).unwrap();
+    let f = Feed::Search("Ali".into(), Kind::People);
+    app.enter(Page::Spotify(f.clone()));
+    assert!(matches!(rx.try_recv(),Ok(Action::Read(ref feed,0)) if feed==&f));
+    let a = spotify::user("ali.one", "Ali").unwrap();
+    let b = spotify::user("ali-two", "Ali").unwrap();
+    app.bus.send(Event::Data(
+        f.clone(),
+        3,
+        vec![a.clone(), a.clone(), b],
+        false,
+    ));
+    step(&mut h, &mut app, &[]);
+    assert_eq!(app.feed_items(&f).len(), 2);
+    click(&mut h, &mut app, 375., 295.);
+    let collection = Feed::Collection(a.source.clone());
+    assert_eq!(app.page, Page::Spotify(collection.clone()));
+    assert!(matches!(rx.try_recv(),Ok(Action::Read(ref feed,0)) if feed==&collection));
+    let full=spotify::parse(&serde_json::json!({"type":"user","id":"ali.one","display_name":"Ali","followers":{"total":10},"images":[{"url":"https://i.scdn.co/image/test"}]})).unwrap();
+    app.bus.send(Event::UserInfo(full.clone()));
+    step(&mut h, &mut app, &[]);
+    assert_eq!(app.names.get(&a.source), Some(&full));
+    assert_eq!(app.feed_items(&f)[0].art, full.art);
+    app.back(true);
+    assert_eq!(app.page, Page::Spotify(f));
+    assert_eq!(app.query, "Ali");
+}
+
+#[test]
+fn eq_edits_enable_the_live_processor_and_apply_the_selected_effect() {
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        eq: false,
+        auto: true,
+        ..Default::default()
+    });
+    let mut h = Headless::new(1434, 860, 1.).unwrap();
+    app.page = Page::Fx;
+    step(&mut h, &mut app, &[]);
+    step(&mut h, &mut app, &[Input::Key(Key::Up)]);
+    assert!(app.prefs.eq);
+    assert_eq!(app.prefs.gains[1], 0.1);
+    assert!(app.deck.eq.preamp_db() < 0.);
+    app.prefs.eq = false;
+    click(&mut h, &mut app, 750., 575.);
+    assert!(app.prefs.eq);
+    assert_eq!(app.prefs.config().effect.index(), 1);
+    app.prefs.auto = false;
+    app.prefs.preamp = -7.5;
+    app.deck.apply(&app.prefs);
+    assert_eq!(app.deck.eq.preamp_db(), -7.5);
+}
+
+#[test]
+fn transition_durations_are_persistent_and_old_settings_load() {
+    let mut p: Prefs = serde_json::from_str("{}").unwrap();
+    assert_eq!(p.transition_ms(), 3000);
+    for (i, ms) in [0, 1000, 3000, 6000].into_iter().enumerate() {
+        p.transition = i;
+        let saved = serde_json::to_string(&p).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Prefs>(&saved)
+                .unwrap()
+                .transition_ms(),
+            ms
+        );
+    }
 }

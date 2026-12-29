@@ -161,7 +161,22 @@ fn fixtures(app: &mut Studio, ctx: &mut Context) {
     add(&current.source, 6, home.as_ref(), 75, 1667, 106);
     app.deck.current = Some(current);
     app.deck.progress = 53000;
+    let people = (0..18)
+        .map(|i| {
+            let person = spotify::user(
+                &format!("demo-{i:02}"),
+                ["Deniz", "Deniz A.", "Deniz K."][i % 3],
+            )
+            .unwrap();
+            add(&person.source, i, None, 0, 0, 220);
+            person
+        })
+        .collect::<Vec<_>>();
+    let first = people[0].clone();
+    app.names.insert(first.source.clone(), first.clone());
     let mut entries = vec![
+        (Feed::Search("Deniz".into(), Kind::People), people),
+        (Feed::Collection(first.source), lists[0..3].to_vec()),
         (Feed::Lists, lists.clone()),
         (Feed::Collection(lists[2].source.clone()), tracks.clone()),
         (Feed::Recent, tracks[3..].to_vec()),
@@ -204,6 +219,14 @@ pub(super) fn render() -> Result<(), String> {
         (
             "liste",
             Page::Spotify(Feed::Collection(Source::Playlist("list2".into()))),
+        ),
+        (
+            "profiller",
+            Page::Spotify(Feed::Search("Deniz".into(), Kind::People)),
+        ),
+        (
+            "profil",
+            Page::Spotify(Feed::Collection(Source::User("demo-00".into()))),
         ),
         ("kesfet", Page::Browse),
         ("ayarlar", Page::Settings),

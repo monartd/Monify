@@ -10,12 +10,15 @@ mod model;
 mod playback;
 mod preferences;
 mod preview;
+mod scroll;
 mod spotify;
 mod style;
+mod transition;
 mod ui;
 
 use model::*;
 use rust_glass::prelude::*;
+use scroll::Scroll;
 use spotify::Action;
 use std::{
     collections::{HashMap, HashSet},
@@ -57,8 +60,8 @@ struct Studio {
     page: Page,
     history: Vec<Page>,
     future: Vec<Page>,
-    scroll: f32,
-    side_scroll: f32,
+    scroll: Scroll,
+    side_scroll: Scroll,
     library_cache: library::LibraryCache,
     sidebar_order: Option<ui::SidebarOrder>,
     local: Vec<Item>,
@@ -186,8 +189,8 @@ impl Studio {
             page: Page::Home,
             history: vec![],
             future: vec![],
-            scroll: 0.,
-            side_scroll: 0.,
+            scroll: Scroll::default(),
+            side_scroll: Scroll::default(),
             library_cache: Default::default(),
             sidebar_order: None,
             local: vec![],
@@ -333,15 +336,18 @@ impl Studio {
             self.action(Action::Devices)
         }
         if let Page::Spotify(Feed::Collection(source)) = &p
+            && !matches!(source, Source::User(_))
             && self.logged
             && !self.saved.contains_key(source)
         {
             self.action(Action::Saved(source.clone(), None));
         }
         self.page = p.clone();
-        self.scroll = 0.;
+        self.scroll = Scroll::default();
         if let Page::Spotify(f) = p
-            && (!self.feeds.contains_key(&f) || f == Feed::Recent)
+            && (!self.feeds.contains_key(&f)
+                || f == Feed::Recent
+                || matches!(f, Feed::Lookup(Source::User(_))))
         {
             self.feed(f, false)
         }
@@ -450,11 +456,6 @@ impl Studio {
             return;
         }
         match item.source {
-            Source::User(_) => {
-                if let Some(url) = item.link() {
-                    spotify::open(&url);
-                }
-            }
             Source::File(_) | Source::Track(_) | Source::Episode(_) | Source::Chapter(_) => {
                 self.deck.queue = list
                     .iter()
@@ -466,7 +467,12 @@ impl Studio {
                 }
             }
             _ => {
-                self.names.insert(item.source.clone(), item.clone());
+                if !matches!(item.source, Source::User(_))
+                    || !self.names.contains_key(&item.source)
+                    || !item.art.is_empty()
+                {
+                    self.names.insert(item.source.clone(), item.clone());
+                }
                 self.go(Page::Spotify(Feed::Collection(item.source)))
             }
         }
@@ -593,6 +599,27 @@ impl Studio {
                     self.notice = Some(e)
                 }
                 Event::Profile(t) => self.profile = Some(t),
+                Event::OpenProfile(user) => {
+                    if self.logged
+                        && let Source::User(key) = &user
+                        && let Some(t) = spotify::user(key, "")
+                    {
+                        self.select(t, &[]);
+                    }
+                }
+                Event::UserInfo(t) => {
+                    if self.logged {
+                        self.names.insert(t.source.clone(), t.clone());
+                        for (feed, page) in &mut self.feeds {
+                            if matches!(feed, Feed::Search(_, Kind::People | Kind::All))
+                                && let Some(card) =
+                                    page.items.iter_mut().find(|i| i.source == t.source)
+                            {
+                                card.clone_from(&t);
+                            }
+                        }
+                    }
+                }
                 Event::RequestToken(request) => {
                     if self.logged && self.browser.is_none() && self.remote.is_none() {
                         self.action(Action::Token(request))
@@ -674,12 +701,14 @@ impl Studio {
                     }
                     if let Feed::Lookup(_) = &f
                         && self.page == Page::Spotify(f.clone())
-                        && let Some(t) = items
-                            .first()
-                            .filter(|t| !t.playable() && !matches!(t.source, Source::User(_)))
-                            .cloned()
+                        && let Some(t) = items.first().filter(|t| !t.playable()).cloned()
                     {
-                        self.select(t, &[]);
+                        if matches!(t.source, Source::User(_)) {
+                            self.names.insert(t.source.clone(), t.clone());
+                            self.enter(Page::Spotify(Feed::Collection(t.source)));
+                        } else {
+                            self.select(t, &[]);
+                        }
                     }
                     if f == Feed::Likes {
                         for t in &items {
@@ -706,16 +735,17 @@ impl Studio {
                             }
                         }
                     }
-                    if let Feed::Search(q, Kind::People) = &f {
-                        let term = q.to_lowercase();
-                        for list in self.feed_items(&Feed::Lists) {
-                            if (list.detail.to_lowercase().contains(&term)
-                                || list.album.to_lowercase().contains(&term))
+                    if let Feed::Search(q, Kind::People | Kind::All) = &f {
+                        let mut owners = Vec::new();
+                        for list in items.iter().chain(self.feed_items(&Feed::Lists)) {
+                            if matches!(list.source, Source::Playlist(_))
+                                && spotify::matches_user(&list.album, &list.detail, q)
                                 && let Some(owner) = spotify::user(&list.album, &list.detail)
                             {
-                                items.push(owner)
+                                owners.push(owner);
                             }
                         }
+                        items.extend(owners);
                         let mut seen: HashSet<_> = self
                             .feed_items(&f)
                             .iter()
@@ -856,6 +886,7 @@ impl Studio {
                 ctx.request_repaint_after(Duration::from_millis(500))
             }
         }
+        self.local_transition(ctx);
         if let Some(p) = &self.deck.player {
             // Checking a stream error takes the decoder locks. Keep the inexpensive
             // end-of-track and device-loss checks independent of that poll.
@@ -889,7 +920,7 @@ impl Studio {
                 if self.page == Page::Fx
                     && !self.prefs.reduce
                     && !self.prefs.response
-                    && self.scroll < 315.
+                    && self.scroll.offset() < 315.
                     && self.deck.player.is_some()
                 {
                     33
@@ -1066,7 +1097,7 @@ fn main() -> Result<(), String> {
         return preview::render();
     }
     let options = Options {
-        title: "Monify Studio".into(),
+        title: "Monify".into(),
         size: (1434., 860.),
         min_size: (890., 615.),
         app_id: "app.kidrosse.monify.studio".into(),

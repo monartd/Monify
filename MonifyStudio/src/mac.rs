@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn monify_title(view: *mut c_void);
     fn monify_start(html: *const c_char, sink: extern "C" fn(u64, *const c_char));
     fn monify_stop();
+    fn monify_transition(ms: u64);
     fn monify_volume(level: f32);
     fn monify_dismiss_prompt();
     fn monify_reply(request: u64, access: *const c_char);
@@ -43,9 +44,15 @@ pub fn title(window: &Window) {
         unsafe { monify_title(view.ns_view.as_ptr()) }
     }
 }
-pub fn start(bus: Bus, level: f32) {
+pub fn transition(ms: u64) {
+    if BRIDGE.with(|b| b.borrow().is_some()) {
+        unsafe { monify_transition(ms) }
+    }
+}
+pub fn start(bus: Bus, level: f32, ms: u64) {
     let html = CString::new(
         include_str!("../assets/Player.html")
+            .replace("__TRANSITION__", &ms.to_string())
             .replace("__VOLUME__", &level.clamp(0., 1.).to_string()),
     )
     .unwrap();
@@ -108,5 +115,36 @@ pub fn reading(text: &str, japanese: bool, kana: bool) -> Option<String> {
         let out = CStr::from_ptr(p).to_string_lossy().into_owned();
         free(p.cast());
         Some(out)
+    }
+}
+
+pub fn profiles(url: &str, bus: Bus) {
+    thread_local! {static PROFILES: RefCell<Option<Bus>> = const {RefCell::new(None)};}
+    extern "C" fn select(url: *const c_char) -> bool {
+        // Called directly by the toolbar on the AppKit thread, never by page scripts.
+        if url.is_null() {
+            return false;
+        }
+        let Ok(url) = (unsafe { CStr::from_ptr(url) }).to_str() else {
+            return false;
+        };
+        let Some(user @ crate::model::Source::User(_)) = crate::spotify::link(url) else {
+            return false;
+        };
+        PROFILES.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.send(Event::OpenProfile(user));
+                true
+            } else {
+                false
+            }
+        })
+    }
+    unsafe extern "C" {
+        fn monify_profiles(url: *const c_char, select: extern "C" fn(*const c_char) -> bool);
+    }
+    if let Ok(url) = CString::new(url) {
+        PROFILES.with(|slot| *slot.borrow_mut() = Some(bus));
+        unsafe { monify_profiles(url.as_ptr(), select) }
     }
 }

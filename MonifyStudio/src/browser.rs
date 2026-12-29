@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -19,25 +19,34 @@ use tiny_http::{Method, Request, Server};
 pub struct Browser {
     id: u64,
     live: Arc<AtomicBool>,
+    transition: Arc<AtomicU64>,
 }
 
 impl Browser {
-    pub fn start(bus: Bus, session: Handle, volume: f32) -> Result<Self, String> {
+    pub fn start(bus: Bus, session: Handle, volume: f32, ms: u64) -> Result<Self, String> {
         let server = Server::http("127.0.0.1:0").map_err(|_| "Yerel oynatıcı başlatılamadı.")?;
         let launch = random();
         let url = format!("http://{}/#{launch}", server.server_addr());
         let id = rand::random();
         let live = Arc::new(AtomicBool::new(true));
+        let transition = Arc::new(AtomicU64::new(ms));
         let tab = Self {
             id,
             live: live.clone(),
+            transition: transition.clone(),
         };
         thread::Builder::new()
             .name("monify-browser".into())
             .spawn(move || {
-                serve(server, &launch, &page(volume), &session, &live, |v| {
-                    bus.send(Event::Browser(id, v))
-                });
+                serve(
+                    server,
+                    &launch,
+                    &page(volume),
+                    &session,
+                    &live,
+                    &transition,
+                    |v| bus.send(Event::Browser(id, v)),
+                );
             })
             .map_err(|_| "Yerel oynatıcı başlatılamadı.")?;
         if !spotify::open(&url) {
@@ -46,6 +55,9 @@ impl Browser {
         Ok(tab)
     }
 
+    pub fn transition(&self, ms: u64) {
+        self.transition.store(ms, Ordering::Relaxed)
+    }
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -63,6 +75,7 @@ fn page(volume: f32) -> String {
         .replace("connect-src ", "connect-src 'self' ")
         // Keep the SDK inert until the loopback server accepts this tab.
         .replace("<script src=", "<script id=\"sdk\" data-src=")
+        .replace("__TRANSITION__", "0")
         .replace("__VOLUME__", &volume.clamp(0., 1.).to_string())
         .replace(
             "window.webkit.messageHandlers.studio",
@@ -76,6 +89,7 @@ fn serve(
     html: &str,
     session: &Handle,
     live: &AtomicBool,
+    transition: &AtomicU64,
     event: impl Fn(Value),
 ) {
     let host = server.server_addr().to_string();
@@ -125,7 +139,7 @@ fn serve(
                 claimed = true;
                 reply(req, 200, &key);
             }
-            "/ping" => reply(req, 200, ""),
+            "/ping" => reply(req, 200, &transition.load(Ordering::Relaxed).to_string()),
             "/close" => {
                 reply(req, 200, "");
                 break;
@@ -169,14 +183,22 @@ mod tests {
         let (session, actions) = mpsc::channel();
         let (tx, events) = mpsc::channel();
         let live = Arc::new(AtomicBool::new(true));
+        let transition = Arc::new(AtomicU64::new(0));
         let tab = Browser {
             id: 1,
             live: live.clone(),
+            transition: transition.clone(),
         };
         let worker = thread::spawn(move || {
-            serve(server, &code, &page(0.5), &session, &live, |v| {
-                tx.send(v).unwrap()
-            })
+            serve(
+                server,
+                &code,
+                &page(0.5),
+                &session,
+                &live,
+                &transition,
+                |v| tx.send(v).unwrap(),
+            )
         });
         let c = Client::builder()
             .no_proxy()
@@ -245,7 +267,8 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(post("ping", &key).send().unwrap().status(), 200);
+        tab.transition(3000);
+        assert_eq!(post("ping", &key).send().unwrap().text().unwrap(), "3000");
         reply.send("test-token".into()).unwrap();
         assert_eq!(request.join().unwrap(), "test-token");
         let state = json!({"type":"ready","device_id":"test"});

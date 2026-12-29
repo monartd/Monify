@@ -143,9 +143,8 @@ impl Studio {
         let start = body.top() + if filters { self.filters(u, body) } else { 0. };
         let view = rect(x, start, body.width(), bar.top() - start);
         u.clip = rect(x, start, body.width(), bar.bottom() - start);
-        self.scroll =
-            (self.scroll - u.c.scroll_area(Id::new("main-scroll"), view, u.layer).y).max(0.);
-        let y = start - self.scroll;
+        let offset = self.scroll.update(u, "main-scroll", view);
+        let y = start - offset;
         let b = rect(x, y, body.width(), view.height());
         let width = b.width().min(848.);
         let centered = rect(b.center().x - width / 2., y, width, b.height());
@@ -161,28 +160,11 @@ impl Studio {
             _ => self.results(u, b),
         };
         let limit = (end - y + 22. - view.height()).max(0.);
-        if self.scroll > limit {
-            self.scroll = limit;
-            u.c.request_repaint()
+        if self.scroll.set_limit(limit) {
+            u.c.request_relayout();
         }
         u.clip = screen;
-        if limit > 0. {
-            let len = (view.height().powi(2) / (view.height() + limit)).max(28.);
-            let rect = rect(
-                view.right() + 6.,
-                view.top() + (view.height() - len) * self.scroll / limit,
-                5.,
-                len,
-            );
-            let q = u.hit("scroller", rect.expand(2.), true);
-            if q.held
-                && let Some(p) = q.pointer
-            {
-                self.scroll =
-                    limit * ((p.y - view.top() - len / 2.) / (view.height() - len)).clamp(0., 1.)
-            }
-            u.fill(rect, 3., Color::white(if q.hovered { 0.43 } else { 0.22 }));
-        }
+        self.scroll.scrollbar(u, view);
         u.layer = u.c.layer(Id::new("bottom"), Order::Bar);
         u.c.interact(Id::new("bar-block"), bar, screen, u.layer, Sense::Hover);
         self.transport(u, bar);
@@ -532,7 +514,7 @@ impl Studio {
                 } else {
                     Some(String::new())
                 };
-                self.side_scroll = 0.;
+                self.side_scroll.jump(0.);
             }
             if u.tool(
                 "library-sort",
@@ -557,7 +539,7 @@ impl Studio {
                 u.fill(a, 14., Color::white(0.09));
                 let edit = field(u.c, "search-lists", a, q, "Kitaplıkta ara");
                 if edit.changed {
-                    self.side_scroll = 0.
+                    self.side_scroll.jump(0.)
                 }
                 if edit.focused && u.c.input.take_key(Key::Escape) {
                     self.list_filter = None
@@ -589,9 +571,8 @@ impl Studio {
         let list = self.sidebar_rows(compact);
         let stride = if compact { 52. } else { 44.25 };
         let total = list.len as f32 * stride;
-        self.side_scroll = (self.side_scroll
-            - u.c.scroll_area(Id::new("library-scroll"), clip, u.layer).y)
-            .clamp(0., (total - clip.height()).max(0.));
+        self.side_scroll.set_limit(total - clip.height());
+        let offset = self.side_scroll.update(u, "library-scroll", clip);
         let old = u.clip;
         u.clip = clip;
         let old_mask = u.mask;
@@ -601,14 +582,14 @@ impl Studio {
                 0.,
                 false,
                 rust_glass::paint::Feather {
-                    top: self.side_scroll.min(14.),
-                    bottom: (total - clip.height() - self.side_scroll).clamp(0., 23.),
+                    top: offset.min(14.),
+                    bottom: (total - clip.height() - offset).clamp(0., 23.),
                     ..Default::default()
                 },
             );
         }
-        for i in (self.side_scroll / stride) as usize..list.len {
-            let yy = top + i as f32 * stride - self.side_scroll;
+        for i in (offset / stride) as usize..list.len {
+            let yy = top + i as f32 * stride - offset;
             if yy > clip.bottom() {
                 break;
             }
@@ -617,7 +598,7 @@ impl Studio {
             let image = list.cover(self, i);
             let t = list.item(self, i);
             let on = matches!(&self.page,Page::Spotify(Feed::Collection(key)) if *key==t.source);
-            if q.hovered || on {
+            if on || (q.hovered && !self.side_scroll.moving()) {
                 u.fill(a, 10., Color::white(if on { 0.12 } else { 0.07 }))
             }
             let cover = if compact {
@@ -661,7 +642,7 @@ impl Studio {
         u.mask = old_mask;
         u.clip = old;
         if self.logged
-            && self.side_scroll + clip.height() + 100. > total
+            && offset + clip.height() + 100. > total
             && self
                 .feeds
                 .get(&Feed::Lists)
@@ -715,7 +696,7 @@ impl Studio {
         }
         if u.tool("home", home, Icon::Home, self.page == Page::Home) {
             self.go(Page::Home);
-            self.scroll = 0.
+            self.scroll.jump(0.)
         }
         u.glass(area, 21.);
         let inner = area.shrink(3.5);
@@ -756,10 +737,9 @@ impl Studio {
                     Page::Spotify(Feed::Search(_, k)) => k,
                     _ => Kind::All,
                 };
-                let f = if let Some(id) = term.strip_prefix('@')
-                    && spotify::user(id, "").is_some()
+                let f = if term.starts_with('@') && !term.trim_start_matches('@').trim().is_empty()
                 {
-                    Feed::Lookup(Source::User(id.into()))
+                    Feed::Search(term, Kind::People)
                 } else if let Some(key) = spotify::link(&term) {
                     Feed::Lookup(key)
                 } else {
@@ -930,7 +910,7 @@ impl Studio {
             u.note(cover, false);
             u.text(
                 rect(x, cy - 20., space + 36., 21.),
-                "Monify Studio",
+                "Monify",
                 14.,
                 Bold,
                 s.text,

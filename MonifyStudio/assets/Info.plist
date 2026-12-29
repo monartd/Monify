@@ -2,14 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Monify Studio</string>
-  <key>CFBundleDisplayName</key><string>Monify Studio</string>
+  <key>CFBundleName</key><string>Monify</string>
+  <key>CFBundleDisplayName</key><string>Monify</string>
   <key>CFBundleIdentifier</key><string>app.kidrosse.monify.studio</string>
-  <key>CFBundleExecutable</key><string>monify-studio</string>
+  <key>CFBundleExecutable</key><string>Monify</string>
   <key>CFBundleIconFile</key><string>Monify.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.3</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>0.3.6</string>
+  <key>CFBundleVersion</key><string>10</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Monart Dev · Rustify ve rust-glass bildirimleri uygulama paketinde.</string>
   <key>CFBundleDevelopmentRegion</key><string>tr</string>

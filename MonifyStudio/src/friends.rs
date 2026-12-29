@@ -6,7 +6,7 @@ pub struct Panel {
     name: String,
     pub latest: HashMap<String, Option<(String, u64)>>,
     refresh: Option<Instant>,
-    scroll: f32,
+    scroll: Scroll,
 }
 pub fn valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_alphanumeric() || "_- ".contains(c))
@@ -16,7 +16,7 @@ fn listen(c: &reqwest::blocking::Client, name: &str) -> Option<(String, u64)> {
     url.path_segments_mut().ok()?.push(name).push("listens");
     let r = c
         .get(url)
-        .header("User-Agent", "MonifyStudio/0.3")
+        .header("User-Agent", concat!("Monify/", env!("CARGO_PKG_VERSION")))
         .query(&[("count", 1)])
         .send()
         .ok()?
@@ -95,15 +95,14 @@ impl Studio {
         let view = rect(x, y + 111., w, r.bottom() - y - 169.);
         let old = u.clip;
         u.clip = view;
-        self.friends.scroll = (self.friends.scroll
-            - u.c.scroll_area(Id::new("friend-scroll"), view, u.layer).y)
-            .clamp(
-                0.,
-                (self.prefs.friends.len() as f32 * 64. - view.height()).max(0.),
-            );
+        self.friends
+            .scroll
+            .set_limit(self.prefs.friends.len() as f32 * 64. - view.height());
+        let offset = self.friends.scroll.update(u, "friend-scroll", view);
         let mut remove = None;
-        for (i, name) in self.prefs.friends.clone().iter().enumerate() {
-            let top = view.top() + 64. * i as f32 - self.friends.scroll;
+        for i in library::visible(view, view.top() - offset, 64., self.prefs.friends.len()) {
+            let name = &self.prefs.friends[i];
+            let top = view.top() + 64. * i as f32 - offset;
             let area = rect(x, top, w - 26., 60.);
             if !area.intersects(&view) {
                 continue;

@@ -9,7 +9,7 @@ def main():
     linked={tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
     notices=collections.defaultdict(list)
     aliased=json.loads((ROOT/'licenses'/'registry'/'sources.json').read_text())
-    lines=['Monify Studio · macOS arm64', 'Sürüm sabitli kaynak bağlantıları ve paketlerde bulunan lisans bildirimleri.', 'Yerel Rustify ve rust-glass lisansları aynı klasördeki ayrı dosyalarda bulunur.','']
+    lines=['Monify · macOS arm64', 'Sürüm sabitli kaynak bağlantıları ve paketlerde bulunan lisans bildirimleri.', 'Yerel Rustify ve rust-glass lisansları aynı klasördeki ayrı dosyalarda bulunur.','']
     packages=sorted(info['packages'],key=lambda row:(row['name'],row['version']))
     for row in packages:
         name,v=row['name'],row['version']

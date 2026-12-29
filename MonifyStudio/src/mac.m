@@ -142,6 +142,10 @@ void monify_start(const char *html, Sink sink) {
     [studio.view loadHTMLString:[NSString stringWithUTF8String:html]
         baseURL:[NSURL URLWithString:@"http://127.0.0.1:43851/"]];
 }
+void monify_transition(uint64_t ms) {
+    [studio.view callAsyncJavaScript:@"window.monifyAudio?.transition(ms);"
+        arguments:@{@"ms":@(ms)} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
 void monify_volume(float volume) {
     [studio.view callAsyncJavaScript:@"return window.monifyAudio?.volume(level);"
         arguments:@{@"level":@(volume)} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
@@ -206,4 +210,84 @@ char *monify_reading(const char *input, int japanese, int kana) {
     CFRelease(tok);
     return strdup(out.UTF8String);
  }
+}
+
+// The public profile browser has no player bridge, injected scripts or shared cookies.
+typedef _Bool (*ProfileSink)(const char *);
+@interface ProfilesWindow : NSWindowController <WKNavigationDelegate, NSWindowDelegate>
+@property(nonatomic,strong) WKWebView *web;
+@property(nonatomic,strong) NSURL *original;
+@property(nonatomic) ProfileSink selectUser;
+@end
+static ProfilesWindow *profiles;
+
+static BOOL spotifyPage(NSURL *url) {
+    return [url.scheme isEqualToString:@"https"] && [url.host isEqualToString:@"open.spotify.com"]
+        && !url.port && !url.user && !url.password;
+}
+@implementation ProfilesWindow
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+ decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
+    BOOL ok = action.targetFrame && (!action.targetFrame.mainFrame || spotifyPage(action.request.URL));
+    reply(ok ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+- (void)windowWillClose:(NSNotification *)note {
+    [self.web stopLoading];
+    self.web.navigationDelegate = nil;
+    self.window.delegate = nil;
+    profiles = nil;
+}
+- (void)back:(id)sender {
+    if (self.web.canGoBack) [self.web goBack];
+    else [self.web loadRequest:[NSURLRequest requestWithURL:self.original]];
+}
+- (void)external:(id)sender {
+    NSURL *url = self.web.URL;
+    [NSWorkspace.sharedWorkspace openURL:spotifyPage(url) ? url : self.original];
+}
+- (void)selectProfile:(id)sender {
+    NSURL *url = self.web.URL;
+    if (spotifyPage(url) && self.selectUser(url.absoluteString.UTF8String)) {
+        [self close];
+    } else {
+        self.window.title = @"Önce sonuçlardan bir profil aç";
+    }
+}
+@end
+
+void monify_profiles(const char *link, ProfileSink sink) {
+    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:link]];
+    if (!spotifyPage(url)) return;
+    if (!profiles) {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1020,690)
+            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
+            backing:NSBackingStoreBuffered defer:NO];
+        profiles = [[ProfilesWindow alloc] initWithWindow:window];
+        window.delegate = profiles;
+        window.releasedWhenClosed = NO;
+        window.contentMinSize = NSMakeSize(560,380);
+        [window center];
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
+        WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,1020,642) configuration:config];
+        profiles.web = web;
+        web.navigationDelegate = profiles;
+        web.allowsBackForwardNavigationGestures = YES;
+        web.autoresizingMask = NSViewWidthSizable|NSViewHeightSizable;
+        [window.contentView addSubview:web];
+        NSStackView *buttons = [NSStackView stackViewWithViews:@[
+          [NSButton buttonWithTitle:@"Geri" target:profiles action:@selector(back:)],
+          [NSButton buttonWithTitle:@"Profili Monify’da göster" target:profiles action:@selector(selectProfile:)],
+          [NSButton buttonWithTitle:@"Tarayıcıda aç" target:profiles action:@selector(external:)]
+        ]];
+        [buttons setFrame:NSMakeRect(12,652,buttons.fittingSize.width,28)];
+        buttons.autoresizingMask = NSViewMinYMargin;
+        [window.contentView addSubview:buttons];
+    }
+    profiles.window.title = @"Monify · Spotify profilleri";
+    profiles.original = url;
+    profiles.selectUser = sink;
+    [profiles.web loadRequest:[NSURLRequest requestWithURL:url]];
+    [profiles showWindow:nil];
 }

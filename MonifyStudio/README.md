@@ -1,6 +1,6 @@
-# Monify Studio 0.3.3
+# Monify 0.3.6
 
-Apple Silicon Mac için Türkçe müzik uygulaması. Monify Studio, önceki Monify.app ile yan yana çalışır. İki uygulamanın ayarları ve oturumları ayrıdır.
+Apple Silicon Mac için Türkçe müzik uygulaması. Uygulamanın yeni adı Monify. Önceki Studio sürümünün ayarları ve kayıtlı oturumu korunur.
 
 ## Bu Mac’te oynatma
 
@@ -14,6 +14,8 @@ Bir şarkıya tıkladığında Monify kendi oynatıcısını kullanır. Spotify 
 ## Akıcılık ve hareket
 
 **Ayarlar → Görünüm → FPS sınırı** bölümünden 30, 60, 120, 165, 180 veya 200 FPS seçebilirsin. Varsayılan üst sınır 200 FPS. Seçim anında uygulanır ve sonraki açılış için kaydedilir. Gerçek hız ekranın yenileme hızına ve bilgisayarın çizim süresine bağlıdır. Sabit bir ekranda uygulama sürekli kare üretmez.
+
+Ana sayfa, kitaplık ve arkadaş panelinde fare tekerleğinin her adımı birkaç kareye yayılır. Trackpad hareketlerinde macOS’un doğal yavaşlaması korunur. Çubuğu sürüklediğinde içerik doğrudan işaretçiyi takip eder. **Hareketi azalt** açıkken kaydırma geçişleri de kapanır.
 
 Albüm kapağı değiştiğinde arka plan renkleri yumuşak geçiş yapar. Kapakların, oynatma ve beğeni düğmelerinin, ayar anahtarlarının ve seçimlerin hareketini **Hareketi azalt** ile kapatabilirsin.
 
@@ -37,7 +39,10 @@ Spotify’ın [masaüstü uygulamalarına sunduğu giriş yöntemi](https://deve
 
 ## Arama ve oynatma
 
-- **Ara** ya da ⌘K ile şarkı, albüm, sanatçı, çalma listesi, podcast veya sesli kitap ara. Spotify bağlantısı ya da URI de yapıştırabilirsin. **Tümü** ilk eşleşmeleri gösterir. **Şarkılar** gibi bir sekmede aşağı kaydırdıkça yeni sayfalar gelir. [Spotify araması](https://developer.spotify.com/documentation/web-api/reference/search) her içerik türü için sayfa başına en fazla 10 ve sorgu başına en fazla 1.000 sonuç sağlar. Hesap bölgesi, yayın hakları ve uygulama izinleri sonuçları etkiler. **Profiller**, arama sonuçlarındaki ve kitaplıktaki çalma listesi sahipleri arasında eşleşme arar. Tam kimlik için @kullanıcı veya Spotify profil bağlantısı gir. Doğrudan kimlik kısayolu hesabın varlığını doğrulamaz. Tüm profilleri Spotify’da aramak için **Spotify’da herkesi ara** düğmesine bas.
+- **Ara** ya da ⌘K ile şarkı, albüm, sanatçı, çalma listesi, podcast veya sesli kitap ara. Spotify bağlantısı ya da URI de yapıştırabilirsin. **Tümü** ilk eşleşmeleri gösterir. **Şarkılar** gibi bir sekmede aşağı kaydırdıkça yeni sayfalar gelir. [Spotify araması](https://developer.spotify.com/documentation/web-api/reference/search) her içerik türü için sayfa başına en fazla 10 ve sorgu başına en fazla 1.000 sonuç sağlar. Hesap bölgesi, yayın hakları ve uygulama izinleri sonuçları etkiler.
+- **Ara → Profiller** bölümünde ad, `@kullanıcı` veya profil bağlantısı kullan. Monify tam [Spotify kimliğini](https://developer.spotify.com/documentation/web-api/reference/get-users-profile) sorgular, kitaplığındaki ve aramadaki eşleşen liste sahiplerini de gösterir. Aynı adlı hesapları kimlikleriyle ayırt edebilirsin. Spotify’ın izin verdiği ölçüde profil resmi, takipçi sayısı ve herkese açık listeler görüntülenir.
+- **Tüm profilleri ara** ile Spotify’ın kendi ad aramasını Monify içinde açabilirsin. Sonuçlardan bir hesabı seçip **Profili Monify’da göster** düğmesine bas. Bu pencere oynatıcıdan bağımsızdır ve oturum bilgilerini devralmaz. Spotify burada giriş isterse **Tarayıcıda aç** seçeneğini kullan. Katalog API’si adla tüm kullanıcıları aramayı desteklemez.
+- **Ayarlar → Çalma → Parça geçişi** için Kapalı, 1, 3 veya 6 saniye seçebilirsin. Varsayılan 3 saniyedir. Otomatik geçiş açıkken uyumlu yerel dosyalarda sonraki parça önceden hazırlanır ve iki parça aynı ses çıkışında çapraz geçişle çalınır. Kısa parçalarda süre kısalır. Monify’ın gömülü ve tarayıcıdaki Spotify oynatıcıları sırada yeni bir parça olduğunda ses seviyesini önce azaltır, sonra yükseltir. Spotify içerikleri üst üste çalınmaz. Ağ yükleme süresi ile harici Connect aygıtlarındaki geçişler Monify’ın denetimi dışındadır.
 - Bir parçaya tıkladığında sıra, o parçadan başlayıp yüklenen en fazla 100 uygun parçayla oluşturulur. Spotify’ın erişim kısıtı bildirdiği parçalar soluk görünür. Kitaplık, son dinlenenler ve arama, çalar hazır olmadan da açılabilir. [Çalma listelerinin içeriğine erişim](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items) hesabın izinlerine bağlıdır.
 - **Yerel dosyalar** ile hesapsız dinle. Pencereye sürükleyerek ya da **Dosya ekle** düğmesiyle dosya ekleyebilirsin. **FX Studio** yerel ses için 6 veya 12 bantlı EQ, otomatik kazanç, sınırlayıcı, canlı spektrum, 7 efekt ve 12 profil sunar. Bir noktayı sürükleyerek ayarla veya çift tıklayarak sıfırla. Spotify yayını bu ses işlemcisinden geçmez.
 - **Temalar** sayfasında Liquid Glass ve düz görünüm, Monify paleti ve 11 ek renk paleti var. **Kitaplığın** başlığından kenar çubuğunu daraltabilirsin.
@@ -76,5 +81,5 @@ Uygulama testleri varsayılan çıkışa sessizlik gönderir ve Anahtar Zinciri�
 [İnceleme](docs/RUSTIFY-INCELEME.md) ve [Rustify envanteri](docs/rustify-paketler.csv) referans projeye aittir. [Monify bağımlılıkları](docs/monify-paketler.csv), [lisans ifadeleri](docs/monify-lisanslar.tsv) ve [macOS bildirimleri](licenses/Cargo-macOS.txt) bu uygulamaya aittir. scripts/notices.py yüklü Cargo bağımlılıklarından bildirim dosyasını yeniden üretir.
 
 - [Rustify 0.2.1](https://github.com/Davidonchik/rustify/releases/tag/v0.2.1) kaynaklarından vendor/rustify-audio ve themes altındaki CSS dosyaları [MIT](licenses/Rustify-MIT.txt) koşullarıyla eklendi. Harici ses dosyalarına bağlı dört upstream testi ve onlara özel yardımcılar çıkarıldı. Kalan ses işleme kodu bu sürümden geliyor. Symphonia için crates.io sürümü kullanılıyor. Yerel test sinyalleri dağıtımın parçası değil.
-- Aynı sürümün vendor/rust-glass kopyası [MIT](licenses/rust-glass-MIT.txt) veya [Apache-2.0](licenses/rust-glass-Apache.txt) lisanslı. Yazı tipleri sistemden gelir. Monify simgesi bu bilgisayardaki önceki Monify paketinden alındı.
-- Arayüz ve uygulama mantığı Monify Studio'ya ait. Spotify AB ile resmî bir ilişkisi yoktur. Spotify içerik koruma bileşenleri, bağımsız Spotify ses çözümü, çevrimdışı Spotify indirmeleri, DJ, Canvas, şarkı sözü kaynakları, Discord, 39 dil ve diğer işletim sistemi sürümleri bu pakete dahil değil. Herhangi bir mağaza veya dağıtım için onay alınmadı. [Spotify platform politikası](https://developer.spotify.com/policy) ayrıca geçerlidir.
+- Aynı sürümün vendor/rust-glass kopyası [MIT](licenses/rust-glass-MIT.txt) veya [Apache-2.0](licenses/rust-glass-Apache.txt) lisanslı. Yazı tipleri sistemden gelir. Monify simgesinde siyah plak üzerinde beş neon kırmızı ekolayzer çubuğu bulunur.
+- Arayüz ve uygulama mantığı Monify’a ait. Spotify AB ile resmî bir ilişkisi yoktur. Spotify içerik koruma bileşenleri, bağımsız Spotify ses çözümü, çevrimdışı Spotify indirmeleri, DJ, Canvas, şarkı sözü kaynakları, Discord, 39 dil ve diğer işletim sistemi sürümleri bu pakete dahil değil. Herhangi bir mağaza veya dağıtım için onay alınmadı. [Spotify platform politikası](https://developer.spotify.com/policy) ayrıca geçerlidir.

@@ -27,6 +27,19 @@ const SCOPES: &str = "streaming user-read-email user-read-private user-read-play
 pub(crate) fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
+pub fn user_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s != "."
+        && s != ".."
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+pub fn matches_user(key: &str, name: &str, term: &str) -> bool {
+    let fold = |s: &str| s.to_lowercase().replace(['\u{307}'], "").replace('ı', "i");
+    let term = fold(term.trim_start_matches('@').trim());
+    !term.is_empty() && (fold(key).contains(&term) || fold(name).contains(&term))
+}
 fn id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
@@ -103,6 +116,14 @@ pub fn parse(v: &Value) -> Option<Item> {
         v
     };
     let key = text(&item["id"]);
+    if item["type"] == "user" {
+        let mut profile = user(&key, &text(&item["display_name"]))?;
+        profile.art = picture(item);
+        if let Some(count) = item["followers"]["total"].as_u64() {
+            profile.detail.push_str(&format!(" · {count} takipçi"));
+        }
+        return Some(profile);
+    }
     if !id(&key) || item["is_local"] == true {
         return None;
     }
@@ -192,8 +213,20 @@ fn query(feed: &Feed, offset: usize) -> Result<(Url, &'static str), String> {
                 Kind::Album => ("album", "albums"),
                 Kind::People | Kind::List => ("playlist", "playlists"),
             };
-            search = Some((q.as_str(), item));
+            search = Some((
+                if *k == Kind::People {
+                    q.trim_start_matches('@').trim()
+                } else {
+                    q.as_str()
+                },
+                item,
+            ));
             ("search".into(), field)
+        }
+        Feed::Lookup(Source::User(k)) if user_id(k) => {
+            let mut url = Url::parse(&format!("{API}/users")).unwrap();
+            url.path_segments_mut().unwrap().push(k);
+            return Ok((url, "item"));
         }
         Feed::Lookup(s) => {
             let uri = s.uri().ok_or("Bağlantı açılamadı.")?;
@@ -204,6 +237,7 @@ fn query(feed: &Feed, offset: usize) -> Result<(Url, &'static str), String> {
             }
             return Ok((Url::parse(&format!("{API}/{kind}s/{key}")).unwrap(), "item"));
         }
+        Feed::Collection(Source::User(k)) if user_id(k) => (format!("users/{k}/playlists"), ""),
         Feed::Collection(Source::Show(k)) if id(k) => (format!("shows/{k}/episodes"), ""),
         Feed::Collection(Source::Book(k)) if id(k) => (format!("audiobooks/{k}/chapters"), ""),
         Feed::Collection(Source::Playlist(k)) if id(k) => (format!("playlists/{k}/items"), ""),
@@ -245,11 +279,13 @@ pub fn link(term: &str) -> Option<Source> {
         }
         (kind, parts.next()?)
     };
+    if kind == "user" {
+        return user_id(key).then(|| Source::User(key.into()));
+    }
     if !id(key) {
         return None;
     }
     Some(match kind {
-        "user" => Source::User(key.into()),
         "track" => Source::Track(key.into()),
         "album" => Source::Album(key.into()),
         "playlist" => Source::Playlist(key.into()),
@@ -419,7 +455,7 @@ fn request(r: reqwest::blocking::RequestBuilder, auth: &str) -> Result<Value, St
     serde_json::from_slice(&bytes).map_err(|_| "Spotify yanıtı okunamadı.".into())
 }
 pub fn user(key: &str, name: &str) -> Option<Item> {
-    if !id(key) {
+    if !user_id(key) {
         return None;
     }
     Some(Item {
@@ -457,13 +493,12 @@ fn page(v: &Value, f: &Feed, field: &str, offset: usize) -> Result<Event, String
         .ok_or("Spotify bu listeyi döndürmedi.")?;
     let next = offset + entries.len();
     if let Feed::Search(q, Kind::People) = f {
-        let term = q.trim_start_matches('@').to_lowercase();
         let mut hits = vec![];
         for value in entries {
             let owner = &value["owner"];
             let key = text(&owner["id"]);
             let name = text(&owner["display_name"]);
-            if (key.to_lowercase().contains(&term) || name.to_lowercase().contains(&term))
+            if matches_user(&key, &name, q)
                 && let Some(t) = user(&key, &name)
                 && !hits.contains(&t)
             {
@@ -507,15 +542,52 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
     let read = |path: &str| request(c.get(format!("{API}/{path}")), auth);
     let route = match action {
         Action::Read(f, offset) => {
-            if let Feed::Lookup(Source::User(key)) = f
-                && let Some(t) = user(key, "")
+            let load = |feed: &Feed, at| {
+                let (url, field) = query(feed, at)?;
+                let v = request(c.get(url), auth)?;
+                page(&v, feed, field, at)
+            };
+            if let Feed::Collection(user @ Source::User(_)) = f
+                && *offset == 0
             {
-                b.send(Event::Data(f.clone(), 1, vec![t], false));
-                return Ok(());
+                match load(&Feed::Lookup(user.clone()), 0) {
+                    Ok(Event::Data(_, _, mut data, _)) => {
+                        if let Some(profile) = data.pop().filter(|p| p.source == *user) {
+                            b.send(Event::UserInfo(profile));
+                        }
+                    }
+                    Err(e) if e == EXPIRED || e == http_error(429) => return Err(e),
+                    _ => {}
+                }
             }
-            let (url, field) = query(f, *offset)?;
-            let v = request(c.get(url), auth)?;
-            b.send(page(&v, f, field, *offset)?);
+            // The catalog has no user search type. Resolve an exact ID separately
+            // and still allow owner matches when profile access is restricted.
+            let mut direct = None;
+            if let Feed::Search(term, Kind::People) = f
+                && *offset == 0
+            {
+                let key = term.trim_start_matches('@').trim();
+                if user_id(key) {
+                    match load(&Feed::Lookup(Source::User(key.into())), 0) {
+                        Ok(Event::Data(_, _, mut hits, _)) => direct = hits.pop(),
+                        Err(e) if e == EXPIRED || e == http_error(429) => return Err(e),
+                        _ => {}
+                    }
+                }
+            }
+            let result = match load(f, *offset) {
+                Ok(Event::Data(_, next, mut hits, more)) => {
+                    if let Some(profile) = direct {
+                        hits.insert(0, profile);
+                    }
+                    Event::Data(f.clone(), next, hits, more)
+                }
+                Err(e) if direct.is_some() && e != EXPIRED => {
+                    Event::Data(f.clone(), 0, direct.into_iter().collect(), false)
+                }
+                other => other?,
+            };
+            b.send(result);
             return Ok(());
         }
         Action::Token(key) => {
@@ -715,11 +787,7 @@ fn wait_for_callback(
             continue;
         }
         let Some(value) = code(&path, state) else {
-            reply(
-                r,
-                400,
-                "Giriş tamamlanamadı. Monify Studio’ya dönebilirsin.",
-            );
+            reply(r, 400, "Giriş tamamlanamadı. Monify’a dönebilirsin.");
             if let Ok(u) = Url::parse(&format!("{ORIGIN}{path}"))
                 && u.query_pairs().filter(|(k, _)| k == "state").count() == 1
                 && u.query_pairs().any(|(k, v)| k == "state" && v == state)
@@ -741,7 +809,7 @@ fn wait_for_callback(
         if token.is_ok() {
             reply(r, 200, include_str!("../assets/Connected.html"))
         } else {
-            reply(r, 400, "Giriş tamamlanamadı. Monify Studio’ya dön.")
+            reply(r, 400, "Giriş tamamlanamadı. Monify’a dön.")
         }
         return token.map(Some);
     }
@@ -1148,5 +1216,33 @@ mod wire_tests {
         };
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].source, link("spotify:user:abc").unwrap())
+    }
+
+    #[test]
+    fn profile_paths_and_empty_results() {
+        let user = Source::User("ali.one".into());
+        assert_eq!(
+            link("https://open.spotify.com/intl-tr/user/ali.one?si=abc"),
+            Some(user.clone())
+        );
+        for bad in [
+            "spotify:user:..",
+            "spotify:user:a/b",
+            "spotify:user:%2f",
+            "spotify:user:",
+        ] {
+            assert_eq!(link(bad), None);
+        }
+        let (url, field) = query(&Feed::Lookup(user.clone()), 0).unwrap();
+        assert_eq!(url.path(), "/v1/users/ali.one");
+        assert_eq!(field, "item");
+        let (url, _) = query(&Feed::Collection(user), 0).unwrap();
+        assert_eq!(url.path(), "/v1/users/ali.one/playlists");
+        let f = Feed::Search("@Ali".into(), Kind::People);
+        let (url, field) = query(&f, 0).unwrap();
+        assert!(url.query_pairs().any(|(k, v)| k == "q" && v == "Ali"));
+        assert!(matches_user("a", "ALİ", "ali"));
+        let result = page(&json!({"playlists":{"items":[]}}), &f, field, 0).unwrap();
+        assert!(matches!(result, Event::Data(_,0,hits,false) if hits.is_empty()));
     }
 }

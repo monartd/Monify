@@ -69,7 +69,7 @@ test('only the SDK requests tokens, via a native message', async () => {
   assert.ok(html.includes('src="https://sdk.scdn.co/spotify-player.js"'))
   assert.doesNotMatch(code, /fetch\(|XMLHttpRequest|location\.|localStorage|sessionStorage/)
   const s = load()
-  assert.equal(s.opts.name, 'Monify Studio')
+  assert.equal(s.opts.name, 'Monify')
   assert.equal(s.opts.volume, 0.6)
   assert.equal(s.requests(), 0)
   assert.equal(await new Promise(resolve => s.opts.getOAuthToken(resolve)), 'sample-access')
@@ -244,4 +244,44 @@ test('reconnected SDK accepts fresh playback after not_ready', () => {
   s.handlers.ready({device_id:'new'})
   s.handlers.player_state_changed(playing)
   assert.deepEqual(s.events.map(e=>e.type),['closed','ready','state'])
+})
+
+test('SDK fades only at a queued boundary and restores the chosen volume',async()=>{
+  const s=load()
+  const state=(id,position,next=true)=>({
+    track_window:{current_track:{id},next_tracks:next?[{id:'b'}]:[]},
+    paused:false,position,duration:60000
+  })
+  const level=()=>s.calls.at(-1)[1]
+  s.audio.transition(3000)
+  s.handlers.player_state_changed(state('a',59000,false))
+  assert.equal(s.calls.length,0)
+  await s.poll(state('a',58500))
+  assert.ok(level()>0 && level()<0.6)
+  await s.poll(state('a',59998))
+  assert.ok(level()<0.1)
+  await s.poll(state('b',500,false))
+  assert.ok(level()>0.1 && level()<0.6)
+  await s.audio.volume(0.4)
+  await s.poll(state('b',12000,false))
+  assert.equal(level(),0.4)
+  await s.poll(state('b',59000))
+  await s.poll({...state('b',59000),paused:true})
+  assert.equal(level(),0.4)
+  s.handlers.player_state_changed(state('b',59000))
+  await Promise.resolve()
+  s.audio.transition(0)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(level(),0.4)
+})
+test('a muted device stays muted through an automatic transition',async()=>{
+  const s=load({native:false,overrides:{async getVolume(){return 0}}})
+  s.audio.transition(1000)
+  s.handlers.player_state_changed({track_window:{current_track:{id:'a'},next_tracks:[{id:'b'}]},
+    paused:false,position:59900,duration:60000})
+  await new Promise(resolve=>setImmediate(resolve))
+  await s.poll({track_window:{current_track:{id:'b'}},paused:false,position:200,duration:60000})
+  await s.poll({track_window:{current_track:{id:'b'}},paused:false,position:1600,duration:60000})
+  assert.ok(s.calls.length>0)
+  assert.ok(s.calls.every(call=>call[1]===0))
 })

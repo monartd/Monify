@@ -2,7 +2,7 @@
 <html lang="tr"><meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://sdk.scdn.co; frame-src https://*.spotify.com https://*.scdn.co; connect-src https://*.spotify.com https://*.scdn.co wss://*.spotify.com; media-src blob: https://*.scdn.co https://*.spotify.com; worker-src blob:">
-<title>Monify Studio</title>
+<title>Monify</title>
 <style>
 #prompt{position:fixed;inset:0;z-index:1000;place-content:center;text-align:center;
   color:#fff;background:#181521;font:14px system-ui;border:1px solid #ffffff38;border-radius:18px}
@@ -26,12 +26,74 @@ const emit=(type,values={})=>bridge.postMessage(JSON.stringify({type,...values})
 const promptView=document.getElementById('prompt'), activate=document.getElementById('activate');
 const hint=document.getElementById('hint'), instruction=hint.textContent;
 let player, timer, watch, loadingSince, browserBlock, generation=0, mode='active';
+// One SDK device, one track at a time. Only adjust gain near a confirmed
+// queue boundary. Keep the user's volume independent of the current ramp.
+let transitionMs=Number('__TRANSITION__')||0;
+let baseVolume=__VOLUME__, factor=1, outgoing, incoming, write, reading;
+async function applyVolume(){
+  // Coalesce updates while the SDK processes an earlier value.
+  if(write)return write;
+  const target=()=>baseVolume*factor;
+  write=(async()=>{
+    let level;
+    do{
+      level=target();
+      await player.setVolume(level);
+    }while(level!==target());
+  })().catch(()=>emit('volume_error')).finally(()=>{write=undefined});
+  return write;
+}
+function gain(value){
+  if(value===factor)return;
+  // Connect or a browser volume change may have muted the device since launch.
+  if(factor===1 && !write && typeof player?.getVolume==='function'){
+    const request=reading=player.getVolume();
+    request.then(level=>{
+      if(reading!==request)return;
+      reading=undefined;
+      if(!Number.isFinite(level)){factor=1;return}
+      baseVolume=Math.max(0,Math.min(1,level));
+      void applyVolume();
+    }).catch(()=>{if(reading===request){reading=undefined;factor=1}});
+  }
+  factor=value;
+  if(!reading)void applyVolume();
+}
+function endTransition(){
+  outgoing=incoming=undefined;
+  gain(1);
+}
+function transition(state,track){
+  const position=state?.position, duration=state?.duration;
+  if(!transitionMs||!track||state.paused||!Number.isFinite(position)||!(duration>0)){
+    endTransition();
+    return 1000;
+  }
+  const span=Math.min(transitionMs,duration/3);
+  const left=duration-position;
+  if(outgoing && (outgoing!==track.id || position<span)){
+    incoming=position<span ? track.id : undefined;
+    outgoing=undefined;
+  }
+  if(incoming===track.id && position<span){
+    gain(0.12+0.88*Math.max(0,position)/span);
+    return 80;
+  }
+  if(left<=span && (state.track_window.next_tracks?.length || state.repeat_mode===2)){
+    outgoing=track.id;
+    gain(0.12+0.88*Math.max(0,left)/span);
+    return 80;
+  }
+  endTransition();
+  return left>span ? Math.min(1000,Math.max(80,left-span)) : 1000;
+}
 function clearPoll(){
   ++generation;
   if(timer!==undefined)window.clearTimeout(timer);
   timer=undefined;
 }
 function reset(next){
+  endTransition();
   clearPoll();
   watch=loadingSince=browserBlock=undefined;
   mode=next;
@@ -81,10 +143,16 @@ document.getElementById('cancel').onclick=cancel;
 window.addEventListener('keydown',e=>{if(e.key==='Escape')cancel()});
 window.monifyAudio={
   dismiss(){reset('active')},
+  transition(ms){
+    if(![0,1000,3000,6000].includes(ms)||transitionMs===ms)return;
+    transitionMs=ms;
+    endTransition();
+  },
   async volume(level){
     if(!player||!Number.isFinite(level))return;
-    try{await player.setVolume(Math.max(0,Math.min(1,level)))}
-    catch{emit('volume_error')}
+    reading=undefined;
+    baseVolume=Math.max(0,Math.min(1,level));
+    await applyVolume();
   }
 };
 async function sample(expected){
@@ -93,9 +161,9 @@ async function sample(expected){
     if(expected===generation)report(current);
   }catch{if(expected===generation)emit('playback_error')}
 }
-function poll(){
+function poll(delay=1000){
   const expected=generation;
-  timer=window.setTimeout(()=>sample(expected),1000);
+  timer=window.setTimeout(()=>sample(expected),delay);
 }
 function checkMedia(record,now){
   if(!window.__monifyWebKit||now<record.checkAt||record.checking)return;
@@ -125,6 +193,7 @@ function report(state){
     return poll();
   }
   loadingSince=undefined;
+  const delay=transition(state,t);
   if(!t||state.paused)watch=undefined;
   if(!t)return emit('empty');
   if(!state.paused){
@@ -137,14 +206,14 @@ function report(state){
       return halt('stalled',{id:t.id});
     }
     checkMedia(watch,now);
-    poll();
+    poll(delay);
   }
   emit('state',{item:{type:t.type||'track',id:t.id,name:t.name,artists:t.artists,album:t.album,
     explicit:t.explicit,duration_ms:state.duration},position:state.position,paused:state.paused,
     shuffle:state.shuffle,repeat:state.repeat_mode});
 }
 window.onSpotifyWebPlaybackSDKReady=()=>{
-  player = new Spotify.Player({name:'Monify Studio', volume:__VOLUME__,
+  player = new Spotify.Player({name:'Monify', volume:baseVolume,
     getOAuthToken:callback=>bridge.postMessage('token').then(callback).catch(()=>emit('authentication_error'))});
   player.addListener('ready',({device_id})=>{
     if(mode==='blocked')reset('active');

@@ -152,7 +152,7 @@ impl Rows {
     }
 }
 
-fn visible(clip: Rect, y: f32, step: f32, count: usize) -> std::ops::Range<usize> {
+pub(super) fn visible(clip: Rect, y: f32, step: f32, count: usize) -> std::ops::Range<usize> {
     let start = ((clip.top() - y) / step).floor() as usize;
     let end = ((clip.bottom() - y) / step).ceil() as usize;
     start.min(count)..end.min(count)
@@ -199,7 +199,7 @@ impl Studio {
             let width = u.words(title, 13.) + 27.;
             if u.pill(rect(x, y, width, 31.), title, i == self.home_tab, false) {
                 self.home_tab = i;
-                self.scroll = 0.;
+                self.scroll.jump(0.);
                 if i >= 2 {
                     let f = if i == 2 { Feed::Shows } else { Feed::Books };
                     if !self.feeds.contains_key(&f) {
@@ -281,7 +281,12 @@ impl Studio {
                     continue;
                 }
                 let q = u.hit(("quick", i), r, false);
-                let glow = u.motion(("quick-hover", i), r, f32::from(q.hovered), Tuning::SNAP);
+                let glow = u.motion(
+                    ("quick-hover", i),
+                    r,
+                    f32::from(q.hovered && !self.scroll.moving()),
+                    Tuning::SNAP,
+                );
                 u.fill(r, 10., Color::white(0.085 * (1. + glow)));
                 let a = rect(r.left() + 4., r.top() + 4., 48., 48.);
                 let (name, subtitle) = if let Some((rows, index)) = t {
@@ -455,7 +460,7 @@ impl Studio {
             let response = u.hit(("topic", i), a, false);
             let color = Color::hex(*rgb);
             u.gradient(a, 19., color, color.lerp(Color::hex(0x110e2d), 0.68));
-            if response.hovered {
+            if response.hovered && !self.scroll.moving() {
                 u.fill(a, 19., Color::white(0.11))
             }
             u.text(
@@ -552,7 +557,12 @@ impl Studio {
             let t = items.item(self, i);
             let key = (i, &items.page, &t.source);
             let hover = u.hit(("grid", key), r, false);
-            let lift = u.motion(("lift", key), r, f32::from(hover.hovered), Tuning::SNAP);
+            let lift = u.motion(
+                ("lift", key),
+                r,
+                f32::from(hover.hovered && !self.scroll.moving()),
+                Tuning::SNAP,
+            );
             let dy = if u.c.theme.reduce_motion {
                 0.
             } else {
@@ -560,7 +570,12 @@ impl Studio {
             };
             let art = rect(x, y + dy, side, side);
             if lift > 0. {
-                u.fill(art.expand(3.), s.cover + 3., s.accent.alpha(0.24 * lift));
+                let radius = if matches!(t.source, Source::User(_) | Source::Artist(_)) {
+                    side / 2.
+                } else {
+                    s.cover
+                };
+                u.fill(art.expand(3.), radius + 3., s.accent.alpha(0.24 * lift));
             }
             Self::paint_art(u, t, art, image);
             let on = self
@@ -573,7 +588,7 @@ impl Studio {
                 &t.title,
                 14.,
                 Bold,
-                if on || hover.hovered {
+                if on || (hover.hovered && !self.scroll.moving()) {
                     s.accent
                 } else {
                     s.text
@@ -632,7 +647,8 @@ impl Studio {
                 .is_some_and(|a| a.source == t.source);
             let q = u.hit(("track", i, &t.source), row, false);
             let action = rect(row.right() - 36., row.center().y - 16., 32., 32.);
-            let share = q.hovered || u.c.input.pointer.is_some_and(|p| row.contains(p));
+            let share = !self.scroll.moving()
+                && (q.hovered || u.c.input.pointer.is_some_and(|p| row.contains(p)));
             if share {
                 u.fill(row, 9., Color::white(0.085))
             }
@@ -769,7 +785,11 @@ impl Studio {
         let s = u.skin;
         let y = b.top();
         if y + 211. <= u.clip.top() || y >= u.clip.bottom() {
-            return y + 211.;
+            return y + if matches!(parent.source, Source::User(_)) {
+                190.
+            } else {
+                211.
+            };
         }
         let x = b.left() + 150.;
         let w = b.width() - 150.;
@@ -793,6 +813,29 @@ impl Studio {
             format!("{}  ·  {} parça  ·  {duration}", parent.detail, items.len)
         };
         u.text(rect(x, y + 38., w, 22.), &detail, 13.4, Regular, s.muted);
+        if matches!(parent.source, Source::User(_)) {
+            if u.button(rect(x, y + 78., 160., 34.), "Spotify’da aç", false)
+                && let Some(url) = parent.link()
+            {
+                spotify::open(&url);
+            }
+            if u.tool(
+                "profile-link",
+                rect(x + 166., y + 78., 34., 34.),
+                Icon::Link,
+                false,
+            ) && let Some(url) = parent.link()
+            {
+                u.c.copy_text(url);
+                self.notice = Some("Profil bağlantısı kopyalandı.".into());
+            }
+            let mut heading_text = "Herkese açık çalma listeleri".to_owned();
+            if items.len > 0 {
+                heading_text.push_str(&format!(" · {}{}", items.len, if more { "+" } else { "" }));
+            }
+            heading(u, b, y + 151., &heading_text);
+            return y + 190.;
+        }
         let mut pos = x;
         let first = items.iter(self).position(|t| t.playable() && t.available);
         if let Some(first) = first {
@@ -915,6 +958,7 @@ impl Studio {
                 Kind::Artist,
                 Kind::Album,
                 Kind::List,
+                Kind::People,
                 Kind::Show,
             ] {
                 let picks = Rows::indexed(
@@ -949,21 +993,41 @@ impl Studio {
             let a = rect(b.left(), y, b.width(), 44.);
             u.text(
                 rect(a.left(), y, a.width() - 185., 44.),
-                "Eşleşen liste sahipleri · Tam kimlik için @ kullan",
+                if items.len == 0 {
+                    "Ada göre aramak için tüm profilleri aç."
+                } else {
+                    "Spotify kimliği ve eşleşen liste sahipleri"
+                },
                 13.,
                 Regular,
                 s.muted,
             );
             if u.button(
                 rect(a.right() - 178., y + 4., 178., 34.),
-                "Spotify’da herkesi ara",
+                "Tüm profilleri ara",
                 false,
             ) {
                 let mut url = reqwest::Url::parse("https://open.spotify.com/search").unwrap();
-                url.path_segments_mut().unwrap().push(q).push("users");
-                spotify::open(url.as_str());
+                url.path_segments_mut()
+                    .unwrap()
+                    .push(q.trim_start_matches('@').trim())
+                    .push("users");
+                mac::profiles(url.as_str(), self.bus.clone());
             }
             y += 50.;
+        }
+        if let Some(Feed::Lookup(Source::User(id))) = &feed
+            && u.button(
+                rect(b.left(), y, b.width(), 35.),
+                "Profili Spotify’da görüntüle",
+                false,
+            )
+            && let Some(url) = spotify::user(id, "").and_then(|t| t.link())
+        {
+            mac::profiles(&url, self.bus.clone());
+        }
+        if matches!(feed, Some(Feed::Lookup(Source::User(_)))) {
+            y += 45.;
         }
         if let Some(Feed::Collection(key)) = &feed
             && let Some(parent) = self.names.get(key).cloned()

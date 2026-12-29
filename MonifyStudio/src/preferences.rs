@@ -210,11 +210,7 @@ impl Studio {
         y += 66.;
         u.text(
             rect(b.left(), y, b.width(), 33.),
-            concat!(
-                "Monify Studio  ·  ",
-                env!("CARGO_PKG_VERSION"),
-                "  ·  Monart Dev"
-            ),
+            concat!("Monify  ·  ", env!("CARGO_PKG_VERSION"), "  ·  Monart Dev"),
             13.,
             Regular,
             u.skin.muted,
@@ -409,7 +405,7 @@ impl Studio {
         cover(u, area(0.317, 0.16, 0.14, 0.224), 0, &lists);
         u.text(
             area(0.48, 0.18, 0.45, 0.09),
-            "Monify Studio",
+            "Monify",
             w * 0.038,
             Bold,
             Color::WHITE,
@@ -666,6 +662,20 @@ impl Studio {
         y += 56.;
         check!("Yerel listede farklı sanatçılarla karıştır", smart);
         check!("Yerel parçalarda otomatik geçiş", auto_next);
+        let prior = self.prefs.transition;
+        choice!(
+            "Parça geçişi",
+            transition,
+            &["Kapalı", "1 sn", "3 sn", "6 sn"]
+        );
+        if prior != self.prefs.transition {
+            let ms = self.prefs.transition_ms();
+            if let Some(tab) = &self.browser {
+                tab.transition(ms)
+            } else {
+                mac::transition(ms)
+            }
+        }
         check!("Medya tuşları", media);
         if link(u, b, y, "Spotify Connect", "Cihaz seç") {
             self.go(Page::Devices)

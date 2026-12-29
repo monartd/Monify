@@ -5,7 +5,7 @@
   document.body.style.cssText = 'margin:0;background:radial-gradient(ellipse at top,#302353,#0c0b14 80%);color:white;font:16px system-ui;display:grid;min-height:100vh;place-items:center;text-align:center';
   const panel = document.createElement('main');
   const title = document.createElement('h1');
-  title.textContent = 'Monify Studio';
+  title.textContent = 'Monify';
   const status = document.createElement('p');
   status.role = 'status';
   status.style.color = '#d5cfe4';
@@ -36,7 +36,8 @@
   }
   async function ping() {
     try {
-      await send('ping', key);
+      const ms=await send('ping', key);
+      if(!ended)window.monifyAudio?.transition(Number(ms));
       if (!ended) heartbeat = setTimeout(ping, 2000);
     } catch { stop(); }
   }

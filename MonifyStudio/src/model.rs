@@ -133,6 +133,8 @@ pub enum Event {
     SdkToken(u64, String),
     Sdk(serde_json::Value),
     Profile(Item),
+    OpenProfile(Source),
+    UserInfo(Item),
     Saved(Source, bool, bool),
     Browser(u64, serde_json::Value),
     PlaybackFailed {
@@ -195,6 +197,7 @@ pub struct Prefs {
     pub cache: usize,
     pub friends: Vec<String>,
     pub auto_next: bool,
+    pub transition: usize,
     pub quality: bool,
     pub output: String,
     pub loud: usize,
@@ -243,6 +246,7 @@ impl Default for Prefs {
             cache: 2,
             friends: vec![],
             auto_next: true,
+            transition: 2,
             quality: true,
             output: String::new(),
             loud: 1,
@@ -292,6 +296,12 @@ pub const FONTS: [&str; 5] = [
     "Verdana",
 ];
 impl Prefs {
+    pub fn transition_ms(&self) -> u64 {
+        [0, 1000, 3000, 6000]
+            .get(self.transition)
+            .copied()
+            .unwrap_or(0)
+    }
     pub fn volume(&self) -> f32 {
         self.level * [0.63, 1., 1.22][self.loud]
     }
@@ -323,6 +333,7 @@ impl Prefs {
         s.tempo = s.tempo.clamp(80, 125);
         s.density = s.density.min(2);
         s.size = s.size.min(2);
+        s.transition = s.transition.min(3);
         s.loud = s.loud.min(2);
         s.highlight = s.highlight.min(2);
         s.lyric_size = s.lyric_size.min(2);
@@ -391,6 +402,7 @@ pub const PRESETS: [(&str, [f32; 6]); 13] = [
 pub struct Deck {
     pub eq: Arc<EqShared>,
     pub player: Option<Player>,
+    pub cue: Option<crate::transition::Cue>,
     pub current: Option<Item>,
     pub paused: bool,
     pub queue: Vec<Item>,
@@ -408,6 +420,7 @@ impl Deck {
         Self {
             eq,
             player: None,
+            cue: None,
             current: None,
             paused: true,
             queue: vec![],
@@ -465,6 +478,7 @@ impl Deck {
         Ok(())
     }
     pub fn apply(&self, p: &Prefs) {
+        p.sync(&self.eq);
         if let Some(player) = &self.player {
             player.normalize(p.normalize);
             player.set_volume(p.volume());
@@ -472,6 +486,7 @@ impl Deck {
         }
     }
     pub fn stop(&mut self) {
+        self.cue = None;
         self.player = None;
         self.current = None;
         self.paused = true;

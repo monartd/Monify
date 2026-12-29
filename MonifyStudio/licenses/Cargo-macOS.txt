@@ -1,4 +1,4 @@
-Monify Studio · macOS arm64
+Monify · macOS arm64
 Sürüm sabitli kaynak bağlantıları ve paketlerde bulunan lisans bildirimleri.
 Yerel Rustify ve rust-glass lisansları aynı klasördeki ayrı dosyalarda bulunur.
 

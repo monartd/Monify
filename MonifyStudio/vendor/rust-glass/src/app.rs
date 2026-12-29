@@ -1324,14 +1324,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let d = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => vec2(x, y) * 56.0,
+                let event = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => Event::Scroll(vec2(x, y) * 56.0),
                     MouseScrollDelta::PixelDelta(p) => {
                         let p = p.to_logical::<f32>(ppp);
-                        vec2(p.x, p.y)
+                        Event::PreciseScroll(vec2(p.x, p.y))
                     }
                 };
-                self.events.push(Event::Scroll(d));
+                self.events.push(event);
             }
             WindowEvent::ModifiersChanged(m) => {
                 let s = m.state();

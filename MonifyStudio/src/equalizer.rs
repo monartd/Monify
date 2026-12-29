@@ -31,7 +31,7 @@ impl Studio {
         }
         u.text(
             rect(x, y + 46., w, 23.),
-            "Ses ayarları bu Mac’teki yerel dosyalara uygulanır.",
+            if self.deck.online() {"Spotify yayını ekolayzır ve efektleri desteklemiyor. Ayarlar yerel dosyalarda geçerli."} else {"Ekolayzır ve efektler bu Mac’te çalınan yerel dosyalara uygulanır."},
             14.,
             Regular,
             s.muted,
@@ -132,6 +132,7 @@ impl Studio {
                 let step =
                     u.c.input.take_key(Key::Up) as i32 - u.c.input.take_key(Key::Down) as i32;
                 if step != 0 {
+                    self.prefs.eq = true;
                     self.prefs.gains[k] = (self.prefs.gains[k] + step as f32 / 10.).clamp(-6., 6.);
                     changed = true
                 }
@@ -202,6 +203,7 @@ impl Studio {
             },
             self.prefs.auto,
         ) {
+            self.prefs.eq = true;
             self.prefs.auto = !self.prefs.auto;
             changed = true
         }
@@ -239,6 +241,7 @@ impl Studio {
                 rect(x + 176., yy + 3., w - 190., 26.),
                 (self.prefs.preamp + 18.) / 24.,
             ) {
+                self.prefs.eq = true;
                 self.prefs.preamp = (n * 240.).round() / 10. - 18.;
                 changed = true
             }

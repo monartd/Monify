@@ -23,7 +23,11 @@ impl Studio {
         self.reset_player();
         self.starting = Some(Instant::now());
         if self.bus.1.is_some() {
-            mac::start(self.bus.clone(), self.prefs.level)
+            mac::start(
+                self.bus.clone(),
+                self.prefs.level,
+                self.prefs.transition_ms(),
+            )
         }
     }
 
@@ -31,7 +35,12 @@ impl Studio {
         let Some(session) = self.session.clone() else {
             return;
         };
-        match browser::Browser::start(self.bus.clone(), session, self.prefs.level) {
+        match browser::Browser::start(
+            self.bus.clone(),
+            session,
+            self.prefs.level,
+            self.prefs.transition_ms(),
+        ) {
             Ok(tab) => {
                 self.reset_player();
                 self.browser = Some(tab);
