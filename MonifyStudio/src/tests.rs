@@ -177,6 +177,14 @@ fn device_silence() {
     assert_eq!(app.deck.pos, 1);
     assert!(app.deck.player.as_ref().unwrap().is_mixing());
     app.deck.stop();
+    app.page = Page::Fx;
+    app.preview_eq();
+    thread::sleep(Duration::from_millis(220));
+    let test = app.eq_preview.as_ref().unwrap();
+    assert_eq!(test.volume(), 0.);
+    assert!(test.position_ms() > 0 && !test.is_lost());
+    app.enter(Page::Settings);
+    assert!(app.eq_preview.is_none());
     let _ = std::fs::remove_file(path);
 }
 #[test]
@@ -691,13 +699,33 @@ fn large_library_scroll_steps() {
 }
 
 #[test]
+fn name_search_routes_to_the_inline_pane_without_requesting_playlist_pages() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    let mut h = Headless::new(1434, 860, 1.).unwrap();
+    for name in ["ali", "İpek"] {
+        app.enter(Page::Spotify(Feed::Search(name.into(), Kind::People)));
+        step(&mut h, &mut app, &[]);
+        let (term, [x, y, w, height]) = app.profile_view.clone().unwrap();
+        assert_eq!(term, name);
+        assert!(x > 0. && y > 0. && w > 0.5 && height > 0.4 && x + w <= 1. && y + height < 1.);
+        assert!(rx.try_recv().is_err());
+    }
+    app.enter(Page::Fx);
+    step(&mut h, &mut app, &[]);
+    assert!(app.profile_view.is_none());
+}
+
+#[test]
 fn same_name_profiles_are_distinct_and_open_inside_monify() {
     let mut app = Studio::new(Prefs::default());
     let (tx, rx) = mpsc::channel();
     app.session = Some(tx);
     app.logged = true;
     let mut h = Headless::new(1434, 860, 1.).unwrap();
-    let f = Feed::Search("Ali".into(), Kind::People);
+    let f = Feed::Search("@Ali".into(), Kind::People);
     app.enter(Page::Spotify(f.clone()));
     assert!(matches!(rx.try_recv(),Ok(Action::Read(ref feed,0)) if feed==&f));
     let a = spotify::user("ali.one", "Ali").unwrap();
@@ -721,7 +749,34 @@ fn same_name_profiles_are_distinct_and_open_inside_monify() {
     assert_eq!(app.feed_items(&f)[0].art, full.art);
     app.back(true);
     assert_eq!(app.page, Page::Spotify(f));
-    assert_eq!(app.query, "Ali");
+    assert_eq!(app.query, "@Ali");
+}
+
+#[test]
+fn eq_file_waits_for_pause_and_ignores_a_replaced_queue() {
+    let mut app = Studio::new(Prefs {
+        eq: false,
+        ..Default::default()
+    });
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    app.page = Page::Fx;
+    app.deck.current = Some(item(1));
+    app.deck.paused = false;
+    let local = Item {
+        source: Source::File("sample.wav".into()),
+        ..item(2)
+    };
+    app.bus.send(Event::EqFile(Some(local.clone())));
+    app.events(&mut Context::new());
+    assert!(matches!(rx.try_recv(), Ok(Action::Pause)));
+    assert!(app.prefs.eq && app.deck.player.is_none());
+    assert_eq!(app.pending_local.as_ref().unwrap().0, local);
+    app.deck.queue = vec![item(3)];
+    app.playing(item(1), true, 1000);
+    assert!(app.pending_local.is_none() && app.pending_play.is_none());
+    assert_eq!(app.deck.current, Some(item(1)));
 }
 
 #[test]

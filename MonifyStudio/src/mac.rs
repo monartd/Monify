@@ -118,33 +118,38 @@ pub fn reading(text: &str, japanese: bool, kana: bool) -> Option<String> {
     }
 }
 
-pub fn profiles(url: &str, bus: Bus) {
-    thread_local! {static PROFILES: RefCell<Option<Bus>> = const {RefCell::new(None)};}
-    extern "C" fn select(url: *const c_char) -> bool {
-        // Called directly by the toolbar on the AppKit thread, never by page scripts.
-        if url.is_null() {
-            return false;
-        }
-        let Ok(url) = (unsafe { CStr::from_ptr(url) }).to_str() else {
-            return false;
-        };
-        let Some(user @ crate::model::Source::User(_)) = crate::spotify::link(url) else {
-            return false;
-        };
-        PROFILES.with(|slot| {
-            if let Some(b) = slot.borrow().as_ref() {
-                b.send(Event::OpenProfile(user));
-                true
-            } else {
-                false
-            }
-        })
-    }
-    unsafe extern "C" {
-        fn monify_profiles(url: *const c_char, select: extern "C" fn(*const c_char) -> bool);
-    }
+unsafe extern "C" {
+    fn monify_profile_frame(url: *const c_char, x: f64, y: f64, w: f64, h: f64);
+    fn monify_profile_action(action: i32, select: extern "C" fn(*const c_char));
+    fn monify_hide_profiles();
+    fn monify_forget_profiles();
+}
+
+pub fn profile_frame(url: &str, bounds: [f64; 4]) {
     if let Ok(url) = CString::new(url) {
-        PROFILES.with(|slot| *slot.borrow_mut() = Some(bus));
-        unsafe { monify_profiles(url.as_ptr(), select) }
+        let [x, y, w, h] = bounds;
+        unsafe { monify_profile_frame(url.as_ptr(), x, y, w, h) }
     }
+}
+pub fn forget_profiles() {
+    unsafe { monify_forget_profiles() }
+}
+pub fn hide_profiles() {
+    unsafe { monify_hide_profiles() }
+}
+pub fn profile_action(action: i32) {
+    extern "C" fn on_user(url: *const c_char) {
+        let Some(bus) = MEDIA.get() else { return };
+        if url.is_null() {
+            return;
+        }
+        // Only called synchronously from the native button, never by the page.
+        let url = unsafe { CStr::from_ptr(url) }.to_string_lossy();
+        if let Some(user @ crate::model::Source::User(_)) = crate::spotify::link(&url) {
+            bus.send(Event::OpenProfile(user))
+        } else {
+            bus.send(Event::Error("Önce sonuçlardan bir profil aç.".into()))
+        }
+    }
+    unsafe { monify_profile_action(action, on_user) }
 }

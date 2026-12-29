@@ -639,6 +639,7 @@ impl Studio {
             self.modified()
         }
         y += 56.;
+        check!("Hafif cam paneller", lightweight_panels);
         check!("Hareketi azalt", reduce);
         check!("Kapat düğmesi pencereyi küçültsün", minimize);
         y = section(u, b, y + 14., "Çalma");

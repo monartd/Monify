@@ -67,6 +67,9 @@ struct Studio {
     local: Vec<Item>,
     feeds: HashMap<Feed, Results>,
     names: HashMap<Source, Item>,
+    profile_view: Option<(String, [f64; 4])>,
+    profile_visible: bool,
+    eq_preview: Option<rustify_audio::Player>,
     query: String,
     focus_search: bool,
     editing_query: bool,
@@ -196,6 +199,9 @@ impl Studio {
             local: vec![],
             feeds: HashMap::new(),
             names: HashMap::new(),
+            profile_view: None,
+            profile_visible: false,
+            eq_preview: None,
             query: String::new(),
             focus_search: false,
             editing_query: false,
@@ -295,6 +301,10 @@ impl Studio {
         }
     }
     fn feed(&mut self, f: Feed, load_more: bool) {
+        // A display name belongs to Spotify's profile page, not catalog pagination.
+        if matches!(&f, Feed::Search(q, Kind::People) if !q.starts_with('@')) {
+            return;
+        }
         if !self.logged {
             return;
         }
@@ -324,6 +334,7 @@ impl Studio {
         self.action(Action::Read(f, offset));
     }
     fn enter(&mut self, p: Page) {
+        self.eq_preview = None;
         self.capture = None;
         self.query_at = None;
         self.sort = 0;
@@ -405,6 +416,8 @@ impl Studio {
             self.notice = Some("Spotify bu içeriği hesabında çalmaya izin vermiyor.".into());
             return;
         }
+        self.eq_preview = None;
+        self.pending_local = None;
         self.pending_play = None;
         self.awaiting = None;
         if t.file() {
@@ -478,6 +491,7 @@ impl Studio {
         }
     }
     fn toggle(&mut self) {
+        self.eq_preview = None;
         if self.deck.online() {
             if !self.deck.paused {
                 self.awaiting = None;
@@ -570,6 +584,18 @@ impl Studio {
                 Event::Listen(name, song) => {
                     if self.prefs.friends.contains(&name) {
                         self.friends.latest.insert(name, song);
+                    }
+                }
+                Event::EqFile(file) => {
+                    if self.page == Page::Fx {
+                        if let Some(item) = file {
+                            self.prefs.eq = true;
+                            self.prefs.sync(&self.deck.eq);
+                            self.modified();
+                            self.select(item.clone(), std::slice::from_ref(&item));
+                        } else {
+                            self.notice = Some("Okunabilir ses dosyası bulunamadı.".into());
+                        }
                     }
                 }
                 Event::Local(items) => {
@@ -785,6 +811,11 @@ impl Studio {
                     self.library_cache.clear();
                     self.sidebar_order = None;
                     self.login_started = None;
+                    self.profile_view = None;
+                    self.eq_preview = None;
+                    if self.bus.1.is_some() {
+                        mac::forget_profiles()
+                    }
                     if self.logged && self.bus.1.is_some() {
                         mac::stop()
                     }
@@ -886,6 +917,25 @@ impl Studio {
                 ctx.request_repaint_after(Duration::from_millis(500))
             }
         }
+        if let Some(p) = &self.eq_preview {
+            if self.page != Page::Fx
+                || !self.deck.paused
+                || self.deck.player.is_some()
+                || p.is_finished()
+                || p.is_lost()
+            {
+                self.eq_preview = None;
+            } else {
+                p.set_volume(self.prefs.volume());
+                ctx.request_repaint_after(Duration::from_millis(
+                    if self.prefs.response || self.prefs.reduce {
+                        100
+                    } else {
+                        33
+                    },
+                ));
+            }
+        }
         self.local_transition(ctx);
         if let Some(p) = &self.deck.player {
             // Checking a stream error takes the decoder locks. Keep the inexpensive
@@ -955,6 +1005,9 @@ impl Studio {
 }
 impl Drop for Studio {
     fn drop(&mut self) {
+        if self.profile_view.is_some() && self.bus.1.is_some() {
+            mac::hide_profiles()
+        }
         if self.logged && self.bus.1.is_some() {
             mac::stop()
         }
@@ -1082,13 +1135,17 @@ impl App for Studio {
             }
         }
         let layer = ctx.layer(Id::new("studio"), Order::Content);
+        self.profile_visible = false;
         self.draw(&mut Canvas {
             c: ctx,
             skin,
             layer,
             clip: full,
             mask: 0,
-        })
+        });
+        if !self.profile_visible && self.profile_view.take().is_some() && self.bus.1.is_some() {
+            mac::hide_profiles()
+        }
     }
 }
 fn main() -> Result<(), String> {

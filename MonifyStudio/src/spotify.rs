@@ -211,16 +211,10 @@ fn query(feed: &Feed, offset: usize) -> Result<(Url, &'static str), String> {
                 Kind::Song => ("track", "tracks"),
                 Kind::Artist => ("artist", "artists"),
                 Kind::Album => ("album", "albums"),
-                Kind::People | Kind::List => ("playlist", "playlists"),
+                Kind::People => return Err("Kullanıcılar katalogda aranamaz.".into()),
+                Kind::List => ("playlist", "playlists"),
             };
-            search = Some((
-                if *k == Kind::People {
-                    q.trim_start_matches('@').trim()
-                } else {
-                    q.as_str()
-                },
-                item,
-            ));
+            search = Some((q.as_str(), item));
             ("search".into(), field)
         }
         Feed::Lookup(Source::User(k)) if user_id(k) => {
@@ -262,6 +256,24 @@ fn query(feed: &Feed, offset: usize) -> Result<(Url, &'static str), String> {
     }
     drop(qs);
     Ok((url, field))
+}
+pub fn profile_search(term: &str) -> Url {
+    if let Some(id) = term
+        .trim()
+        .strip_prefix('@')
+        .map(str::trim)
+        .filter(|id| user_id(id))
+    {
+        let mut url = Url::parse("https://open.spotify.com/user").unwrap();
+        url.path_segments_mut().unwrap().push(id);
+        return url;
+    }
+    let mut url = Url::parse("https://open.spotify.com/search").unwrap();
+    url.path_segments_mut()
+        .unwrap()
+        .push(term.trim())
+        .push("users");
+    url
 }
 pub fn link(term: &str) -> Option<Source> {
     let url;
@@ -492,26 +504,6 @@ fn page(v: &Value, f: &Feed, field: &str, offset: usize) -> Result<Event, String
         .as_array()
         .ok_or("Spotify bu listeyi döndürmedi.")?;
     let next = offset + entries.len();
-    if let Feed::Search(q, Kind::People) = f {
-        let mut hits = vec![];
-        for value in entries {
-            let owner = &value["owner"];
-            let key = text(&owner["id"]);
-            let name = text(&owner["display_name"]);
-            if matches_user(&key, &name, q)
-                && let Some(t) = user(&key, &name)
-                && !hits.contains(&t)
-            {
-                hits.push(t)
-            }
-        }
-        return Ok(Event::Data(
-            f.clone(),
-            next,
-            hits,
-            part["next"].is_string() && next < SEARCH_LIMIT && next > offset,
-        ));
-    }
     let more = !entries.is_empty()
         && part["next"].is_string()
         && !matches!(f, Feed::Recent)
@@ -560,34 +552,23 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
                     _ => {}
                 }
             }
-            // The catalog has no user search type. Resolve an exact ID separately
-            // and still allow owner matches when profile access is restricted.
-            let mut direct = None;
-            if let Feed::Search(term, Kind::People) = f
-                && *offset == 0
-            {
+            // Exact IDs are the only user query the Web API supports. Never
+            // treat a list search page as a page of person matches.
+            if let Feed::Search(term, Kind::People) = f {
                 let key = term.trim_start_matches('@').trim();
+                let mut hits = Vec::new();
                 if user_id(key) {
                     match load(&Feed::Lookup(Source::User(key.into())), 0) {
-                        Ok(Event::Data(_, _, mut hits, _)) => direct = hits.pop(),
-                        Err(e) if e == EXPIRED || e == http_error(429) => return Err(e),
+                        Ok(Event::Data(_, _, data, _)) => hits = data,
+                        Err(e) if e == http_error(403) || e == http_error(404) => {}
+                        Err(e) => return Err(e),
                         _ => {}
                     }
                 }
+                b.send(Event::Data(f.clone(), 0, hits, false));
+                return Ok(());
             }
-            let result = match load(f, *offset) {
-                Ok(Event::Data(_, next, mut hits, more)) => {
-                    if let Some(profile) = direct {
-                        hits.insert(0, profile);
-                    }
-                    Event::Data(f.clone(), next, hits, more)
-                }
-                Err(e) if direct.is_some() && e != EXPIRED => {
-                    Event::Data(f.clone(), 0, direct.into_iter().collect(), false)
-                }
-                other => other?,
-            };
-            b.send(result);
+            b.send(load(f, *offset)?);
             return Ok(());
         }
         Action::Token(key) => {
@@ -1208,14 +1189,21 @@ mod wire_tests {
         worker.join().unwrap()
     }
     #[test]
-    fn owner_search_filters_and_links() {
-        let f = Feed::Search("voy".into(), Kind::People);
-        let v = json!({"playlists":{"items":[{"owner":{"id":"abc","display_name":"Voyage"}},{"owner":{"id":"abc","display_name":"Voyage"}},{"owner":{"id":"other"}}]}});
-        let Event::Data(_, 3, hits, false) = page(&v, &f, "playlists", 0).unwrap() else {
-            panic!()
-        };
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].source, link("spotify:user:abc").unwrap())
+    fn profile_search_uses_people_page_not_playlist_search() {
+        assert_eq!(
+            profile_search(" ali ").as_str(),
+            "https://open.spotify.com/search/ali/users"
+        );
+        assert_eq!(
+            profile_search("@ali.one").as_str(),
+            "https://open.spotify.com/user/ali.one"
+        );
+        assert_eq!(
+            profile_search("İ /?#").path(),
+            "/search/%C4%B0%20%2F%3F%23/users"
+        );
+        assert!(query(&Feed::Search("ali".into(), Kind::People), 0).is_err());
+        assert!(matches_user("a", "ALİ", "ali"));
     }
 
     #[test]
@@ -1238,11 +1226,5 @@ mod wire_tests {
         assert_eq!(field, "item");
         let (url, _) = query(&Feed::Collection(user), 0).unwrap();
         assert_eq!(url.path(), "/v1/users/ali.one/playlists");
-        let f = Feed::Search("@Ali".into(), Kind::People);
-        let (url, field) = query(&f, 0).unwrap();
-        assert!(url.query_pairs().any(|(k, v)| k == "q" && v == "Ali"));
-        assert!(matches_user("a", "ALİ", "ali"));
-        let result = page(&json!({"playlists":{"items":[]}}), &f, field, 0).unwrap();
-        assert!(matches!(result, Event::Data(_,0,hits,false) if hits.is_empty()));
     }
 }

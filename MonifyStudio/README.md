@@ -1,4 +1,4 @@
-# Monify 0.3.6
+# Monify 0.3.7
 
 Apple Silicon Mac için Türkçe müzik uygulaması. Uygulamanın yeni adı Monify. Önceki Studio sürümünün ayarları ve kayıtlı oturumu korunur.
 
@@ -14,6 +14,8 @@ Bir şarkıya tıkladığında Monify kendi oynatıcısını kullanır. Spotify 
 ## Akıcılık ve hareket
 
 **Ayarlar → Görünüm → FPS sınırı** bölümünden 30, 60, 120, 165, 180 veya 200 FPS seçebilirsin. Varsayılan üst sınır 200 FPS. Seçim anında uygulanır ve sonraki açılış için kaydedilir. Gerçek hız ekranın yenileme hızına ve bilgisayarın çizim süresine bağlıdır. Sabit bir ekranda uygulama sürekli kare üretmez.
+
+**Hafif cam paneller** varsayılan olarak açıktır. Büyük panellerde arka planı yeniden bulanıklaştırma yükünü azaltır. Tam cam efektine dönmek için bu seçeneği kapat.
 
 Ana sayfa, kitaplık ve arkadaş panelinde fare tekerleğinin her adımı birkaç kareye yayılır. Trackpad hareketlerinde macOS’un doğal yavaşlaması korunur. Çubuğu sürüklediğinde içerik doğrudan işaretçiyi takip eder. **Hareketi azalt** açıkken kaydırma geçişleri de kapanır.
 
@@ -40,11 +42,11 @@ Spotify’ın [masaüstü uygulamalarına sunduğu giriş yöntemi](https://deve
 ## Arama ve oynatma
 
 - **Ara** ya da ⌘K ile şarkı, albüm, sanatçı, çalma listesi, podcast veya sesli kitap ara. Spotify bağlantısı ya da URI de yapıştırabilirsin. **Tümü** ilk eşleşmeleri gösterir. **Şarkılar** gibi bir sekmede aşağı kaydırdıkça yeni sayfalar gelir. [Spotify araması](https://developer.spotify.com/documentation/web-api/reference/search) her içerik türü için sayfa başına en fazla 10 ve sorgu başına en fazla 1.000 sonuç sağlar. Hesap bölgesi, yayın hakları ve uygulama izinleri sonuçları etkiler.
-- **Ara → Profiller** bölümünde ad, `@kullanıcı` veya profil bağlantısı kullan. Monify tam [Spotify kimliğini](https://developer.spotify.com/documentation/web-api/reference/get-users-profile) sorgular, kitaplığındaki ve aramadaki eşleşen liste sahiplerini de gösterir. Aynı adlı hesapları kimlikleriyle ayırt edebilirsin. Spotify’ın izin verdiği ölçüde profil resmi, takipçi sayısı ve herkese açık listeler görüntülenir.
-- **Tüm profilleri ara** ile Spotify’ın kendi ad aramasını Monify içinde açabilirsin. Sonuçlardan bir hesabı seçip **Profili Monify’da göster** düğmesine bas. Bu pencere oynatıcıdan bağımsızdır ve oturum bilgilerini devralmaz. Spotify burada giriş isterse **Tarayıcıda aç** seçeneğini kullan. Katalog API’si adla tüm kullanıcıları aramayı desteklemez.
+- **Ara → Profiller** sekmesinde ad araması doğrudan Spotify’ın web sayfasında açılır. Aradığın ad open.spotify.com’a gönderilir. Monify’ın oynatıcı oturumu bu ayrı görünüme aktarılmaz. Geçici site verileri çıkışta silinir. Spotify çerez seçimi isteyebilir ve oturumsuz aramada daha az sonuç gösterebilir. Spotify giriş isterse **Tarayıcıda aç** seçeneğini kullan.
+- Sonuçlarda bir profili açıp **Monify’da göster** düğmesine basabilirsin. Doğrudan arama için profil bağlantısını veya `@kimlik` yaz. [Spotify API’sinin](https://developer.spotify.com/documentation/web-api/reference/get-users-profile) izin verdiği ölçüde profil ve herkese açık listeler görüntülenir. Katalog aramasında eşleşen çalma listesi sahipleri ayrıca gösterilebilir.
 - **Ayarlar → Çalma → Parça geçişi** için Kapalı, 1, 3 veya 6 saniye seçebilirsin. Varsayılan 3 saniyedir. Otomatik geçiş açıkken uyumlu yerel dosyalarda sonraki parça önceden hazırlanır ve iki parça aynı ses çıkışında çapraz geçişle çalınır. Kısa parçalarda süre kısalır. Monify’ın gömülü ve tarayıcıdaki Spotify oynatıcıları sırada yeni bir parça olduğunda ses seviyesini önce azaltır, sonra yükseltir. Spotify içerikleri üst üste çalınmaz. Ağ yükleme süresi ile harici Connect aygıtlarındaki geçişler Monify’ın denetimi dışındadır.
 - Bir parçaya tıkladığında sıra, o parçadan başlayıp yüklenen en fazla 100 uygun parçayla oluşturulur. Spotify’ın erişim kısıtı bildirdiği parçalar soluk görünür. Kitaplık, son dinlenenler ve arama, çalar hazır olmadan da açılabilir. [Çalma listelerinin içeriğine erişim](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items) hesabın izinlerine bağlıdır.
-- **Yerel dosyalar** ile hesapsız dinle. Pencereye sürükleyerek ya da **Dosya ekle** düğmesiyle dosya ekleyebilirsin. **FX Studio** yerel ses için 6 veya 12 bantlı EQ, otomatik kazanç, sınırlayıcı, canlı spektrum, 7 efekt ve 12 profil sunar. Bir noktayı sürükleyerek ayarla veya çift tıklayarak sıfırla. Spotify yayını bu ses işlemcisinden geçmez.
+- **Yerel dosyalar** ile hesapsız dinle. Pencereye sürükleyerek ya da **Dosya ekle** düğmesiyle dosya ekleyebilirsin. **FX Studio** yerel ses için 6 veya 12 bantlı EQ, otomatik kazanç, sınırlayıcı, canlı spektrum, 7 efekt ve 12 profil sunar. Bir noktayı sürükleyerek ayarla veya çift tıklayarak sıfırla. **Dosya çal** bir yerel dosyayı seçip EQ ile çalar ve mevcut sıranın yerini alır. Spotify çalıyorsa önce duraklama onayı beklenir. Yerel çalar boşken **Test sesi** ile altı saniyelik aralıklı bir sinyal dinleyebilirsin. **Açık / Kapalı** ile etkisini karşılaştır. Sayfadan çıkmak testi durdurur. [Spotify oynatıcısı](https://developer.spotify.com/documentation/web-playback-sdk/reference) yayını bu ses işlemcisine iletmez.
 - **Temalar** sayfasında Liquid Glass ve düz görünüm, Monify paleti ve 11 ek renk paleti var. **Kitaplığın** başlığından kenar çubuğunu daraltabilirsin.
 
 ## Veri ve gizlilik

@@ -123,6 +123,7 @@ pub struct Device {
     pub active: bool,
 }
 pub enum Event {
+    EqFile(Option<Item>),
     Local(Vec<Item>),
     Listen(String, Option<(String, u64)>),
     Media(i32),
@@ -192,6 +193,7 @@ pub struct Prefs {
     pub ambient: bool,
     pub low: bool,
     pub reduce: bool,
+    pub lightweight_panels: bool,
     pub minimize: bool,
     pub direct: bool,
     pub cache: usize,
@@ -241,6 +243,7 @@ impl Default for Prefs {
             ambient: true,
             low: false,
             reduce: false,
+            lightweight_panels: true,
             minimize: false,
             direct: false,
             cache: 2,

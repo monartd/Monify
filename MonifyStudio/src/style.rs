@@ -137,6 +137,22 @@ impl Canvas<'_> {
         painter.mask = self.mask;
         painter
     }
+    // The sidebar and transport sit on the existing album gradient. Reuse
+    // it through a translucent fill instead of recapturing the whole viewport.
+    pub fn panel(&mut self, r: Rect, light: bool) {
+        let s = self.skin;
+        if !light || s.flat {
+            self.glass(r, s.radius);
+            return;
+        }
+        if let Some(tint) = s.material.tint {
+            self.fill(r, s.radius, tint);
+        }
+        let rim = (0.10 + s.material.rim * 0.17).min(0.40);
+        self.gradient(r, s.radius, Color::white(0.066), Color::white(0.028));
+        self.stroke(r, s.radius, Color::white(rim));
+        self.stroke(r.shrink(1.3), s.radius - 1.3, Color::white(rim * 0.23));
+    }
     pub fn glass(&mut self, r: Rect, corner: f32) {
         if !r.intersects(&self.clip) {
             return;
@@ -315,7 +331,7 @@ impl Canvas<'_> {
             7.,
             Color::hex(0xf6f6f6),
         );
-        q.released.then_some(v)
+        (q.released || (key == "manual-gain" && q.held && value != v)).then_some(v)
     }
     pub fn pill(&mut self, r: Rect, label: &str, selected: bool, gloss: bool) -> bool {
         let s = self.skin;

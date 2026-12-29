@@ -7,11 +7,81 @@ pub(super) struct ResponseCurve {
     points: [f32; 181],
 }
 
+// Short, band-rich pulses with quiet gaps for delay and reverb tails.
+// Only generated on explicit request, never derived from a track.
+fn test_signal() -> Vec<f32> {
+    let mut seed = 421u32;
+    let (mut low, mut mid, mut high) = (0., 0., 0.);
+    (0..6 * 48000)
+        .map(|frame| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = seed as i32 as f32 / 2147483648.;
+            low = 0.997 * low + 0.03 * white;
+            mid = 0.96 * mid + 0.11 * white;
+            high = 0.65 * high + 0.33 * white;
+            let t = (frame % 48000) as f32;
+            let envelope = (t.min(35520. - t) / 1440.).clamp(0., 1.);
+            ((low + mid + high + 0.23 * white) * 0.075 * envelope).clamp(-0.15, 0.15)
+        })
+        .collect()
+}
+
 impl Studio {
+    pub(super) fn preview_eq(&mut self) {
+        if self.eq_preview.take().is_some()
+            || self.deck.player.is_some()
+            || self.pending_local.is_some()
+            || self.pending_play.is_some()
+            || (self.awaiting.is_some() && self.deck.paused)
+        {
+            return;
+        }
+        if !self.deck.paused {
+            self.toggle();
+            return;
+        }
+        match rustify_audio::Player::play_owned(
+            test_signal(),
+            48000,
+            1,
+            (!self.prefs.output.is_empty()).then_some(&self.prefs.output),
+            self.deck.eq.clone(),
+            self.prefs.volume(),
+            "Monify EQ",
+        ) {
+            Ok(player) => {
+                self.eq_preview = Some(player);
+                self.prefs.eq = true;
+                self.prefs.sync(&self.deck.eq);
+                self.modified();
+            }
+            Err(e) => self.notice = Some(e),
+        }
+    }
+
+    fn choose_eq_file(&mut self) {
+        self.eq_preview = None;
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Ses", &["wav", "mp3", "flac", "ogg", "m4a", "aac"])
+            .pick_file()
+        {
+            let bus = self.bus.clone();
+            thread::spawn(move || bus.send(Event::EqFile(Item::local(path))));
+        }
+    }
+
     pub(super) fn fx(&mut self, u: &mut Canvas, b: Rect) -> f32 {
         let s = u.skin;
         let (x, y, w) = (b.left(), b.top(), b.width());
-        u.text(rect(x, y, w - 210., 45.), "Ekolayzır", 28., Bold, s.text);
+        let preview = self.eq_preview.is_some();
+        let online = self.deck.online() && !preview;
+        u.text(
+            rect(x, y, w - 218., 45.),
+            "Yerel ekolayzır",
+            if w < 485. { 20. } else { 28. },
+            Bold,
+            s.text,
+        );
         let mut changed = false;
         if u.button(
             rect(x + w - 212., y + 4., 106., 36.),
@@ -29,13 +99,40 @@ impl Studio {
             self.prefs.eq = !self.prefs.eq;
             changed = true
         }
+        let test = self.deck.player.is_none();
+        let space = if test { 278. } else { 134. };
+        let status = if preview {
+            "Test sesi · 6 sn"
+        } else if online {
+            "Spotify yayınına uygulanmaz"
+        } else if test {
+            "Yerel dosya seç"
+        } else {
+            "Yerel dosya"
+        };
         u.text(
-            rect(x, y + 46., w, 23.),
-            if self.deck.online() {"Spotify yayını ekolayzır ve efektleri desteklemiyor. Ayarlar yerel dosyalarda geçerli."} else {"Ekolayzır ve efektler bu Mac’te çalınan yerel dosyalara uygulanır."},
-            14.,
+            rect(x, y + 44., w - space, 32.),
+            status,
+            13.,
             Regular,
             s.muted,
         );
+        if test {
+            let label = if preview {
+                "Testi durdur"
+            } else if !self.deck.paused {
+                "Test için duraklat"
+            } else {
+                "Test sesi"
+            };
+            if u.button(rect(x + w - 272., y + 44., 142., 32.), label, preview) {
+                self.preview_eq();
+                u.c.request_repaint();
+            }
+        }
+        if u.button(rect(x + w - 122., y + 44., 122., 32.), "Dosya çal", false) {
+            self.choose_eq_file();
+        }
         let box_r = rect(x, y + 84., w, 231.);
         u.fill(box_r, 18., Color::black(0.29));
         u.stroke(box_r, 18., Color::white(0.15));
@@ -77,8 +174,7 @@ impl Studio {
                 );
             }
         } else if chart.intersects(&u.clip)
-            && self.deck.player.is_some()
-            && !self.deck.paused
+            && (preview || (self.deck.player.is_some() && !self.deck.paused))
             && !self.prefs.reduce
         {
             let edges: [f32; 41] = std::array::from_fn(|i| hz(i as f32 / 40.));

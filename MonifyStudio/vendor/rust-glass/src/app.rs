@@ -388,7 +388,7 @@ fn frame_deadline(last: Instant, dt: Duration, scheduled: Option<(Instant, Durat
     if let Some((target, period)) = scheduled
         && dt == period
         && target <= last
-        && last - target <= (dt / 4).min(Duration::from_millis(1))
+        && last - target <= (dt / 3).min(Duration::from_millis(4))
     {
         target + dt
     } else {
@@ -670,7 +670,8 @@ impl<A: App> Host<A> {
         let cpu = cfg!(windows) && self.ctx.paint.software;
         config.present_mode =
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        config.desired_maximum_frame_latency = 1;
+        // Keep one drawable available while Metal presents the previous frame.
+        config.desired_maximum_frame_latency = if cfg!(target_os = "macos") && o.vsync { 2 } else { 1 };
         let corner = round_corners(window, &caps, &mut config, self.app.corner_radius());
         if !cpu { surface.configure(&gpu.device, &config); }
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
@@ -1296,7 +1297,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
+                // Coalesce consecutive samples only. Press/release boundaries
+                // and all wheel deltas must survive between redraws.
+                if let Some(Event::PointerMoved(last)) = self.events.last_mut() {
+                    *last = vec2(p.x, p.y);
+                } else {
+                    self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
+                }
             }
             WindowEvent::CursorLeft { .. } => self.events.push(Event::PointerLeft),
             WindowEvent::MouseInput { state, button, .. } => match (state, button) {

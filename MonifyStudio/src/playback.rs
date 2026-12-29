@@ -198,6 +198,9 @@ impl Studio {
                 self.awaiting = None;
             }
         }
+        if !paused {
+            self.eq_preview = None;
+        }
         if !paused && progress > 0 {
             self.player_error = None;
             self.pending_play = None;
@@ -220,7 +223,14 @@ impl Studio {
         self.deck.paused = paused;
         self.deck.progress = progress;
         self.deck.stamp = Instant::now();
-        if paused && let Some((_, idx, _)) = self.pending_local.take() {
+        if paused
+            && let Some((item, idx, _)) = self.pending_local.take()
+            && self
+                .deck
+                .queue
+                .get(idx)
+                .is_some_and(|t| t.source == item.source)
+        {
             self.play(idx)
         }
     }

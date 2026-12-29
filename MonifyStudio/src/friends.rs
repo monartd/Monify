@@ -37,7 +37,7 @@ fn listen(c: &reqwest::blocking::Client, name: &str) -> Option<(String, u64)> {
 impl Studio {
     pub fn activity(&mut self, u: &mut Canvas, r: Rect) {
         let s = u.skin;
-        u.glass(r, s.radius);
+        u.panel(r, self.prefs.lightweight_panels);
         let x = r.left() + 16.;
         let w = r.width() - 32.;
         let y = r.top() + 14.;

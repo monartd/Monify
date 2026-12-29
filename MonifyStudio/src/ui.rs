@@ -142,7 +142,11 @@ impl Studio {
         let filters = matches!(self.page, Page::Spotify(Feed::Search(..)));
         let start = body.top() + if filters { self.filters(u, body) } else { 0. };
         let view = rect(x, start, body.width(), bar.top() - start);
-        u.clip = rect(x, start, body.width(), bar.bottom() - start);
+        u.clip = if self.prefs.lightweight_panels || s.flat {
+            view
+        } else {
+            rect(x, start, body.width(), bar.bottom() - start)
+        };
         let offset = self.scroll.update(u, "main-scroll", view);
         let y = start - offset;
         let b = rect(x, y, body.width(), view.height());
@@ -385,7 +389,7 @@ impl Studio {
     }
     fn sidebar(&mut self, u: &mut Canvas, r: Rect, compact: bool) {
         let s = u.skin;
-        u.glass(r, s.radius);
+        u.panel(r, self.prefs.lightweight_panels);
         let (x, y, w) = (r.left(), r.top(), r.width());
         let nav = [
             (Icon::Search, "Ara", Page::Browse),
@@ -861,7 +865,7 @@ impl Studio {
     }
     fn transport(&mut self, u: &mut Canvas, r: Rect) {
         let s = u.skin;
-        u.glass(r, s.radius);
+        u.panel(r, self.prefs.lightweight_panels);
         u.fill(r, s.radius, Color::black(0.33));
         let (cx, cy) = (r.center().x, r.center().y);
         let cover = rect(r.left() + 13., cy - 27., 54., 54.);
@@ -1049,7 +1053,8 @@ impl Studio {
             if let Some(p) = &self.deck.player {
                 p.set_volume(self.prefs.volume())
             }
-            if self.logged && self.ready && self.deck.player.is_none() {
+            if self.logged && self.ready && self.deck.player.is_none() && self.eq_preview.is_none()
+            {
                 self.action(Action::Volume((100. * n).round() as u8))
             }
         }

@@ -212,82 +212,112 @@ char *monify_reading(const char *input, int japanese, int kana) {
  }
 }
 
-// The public profile browser has no player bridge, injected scripts or shared cookies.
-typedef _Bool (*ProfileSink)(const char *);
-@interface ProfilesWindow : NSWindowController <WKNavigationDelegate, NSWindowDelegate>
-@property(nonatomic,strong) WKWebView *web;
-@property(nonatomic,strong) NSURL *original;
-@property(nonatomic) ProfileSink selectUser;
+// Public name search lives in a separate, read-only WebKit surface in the
+// results pane. It never sees the SDK's message handler or account cookies.
+@interface ProfilePane : NSObject <WKNavigationDelegate>
+@property(nonatomic,strong) WKWebView *view;
+@property(nonatomic,strong) NSURL *search;
+@property(nonatomic,strong) NSTextField *status;
 @end
-static ProfilesWindow *profiles;
+static ProfilePane *pane;
+static WKWebsiteDataStore *profileStore;
 
 static BOOL spotifyPage(NSURL *url) {
     return [url.scheme isEqualToString:@"https"] && [url.host isEqualToString:@"open.spotify.com"]
         && !url.port && !url.user && !url.password;
 }
-@implementation ProfilesWindow
+@implementation ProfilePane
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
  decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
     BOOL ok = action.targetFrame && (!action.targetFrame.mainFrame || spotifyPage(action.request.URL));
     reply(ok ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
-- (void)windowWillClose:(NSNotification *)note {
-    [self.web stopLoading];
-    self.web.navigationDelegate = nil;
-    self.window.delegate = nil;
-    profiles = nil;
+- (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
+    self.status.hidden = YES;
 }
-- (void)back:(id)sender {
-    if (self.web.canGoBack) [self.web goBack];
-    else [self.web loadRequest:[NSURLRequest requestWithURL:self.original]];
+- (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (error.code == NSURLErrorCancelled) return;
+    self.status.stringValue = @"Spotify yüklenemedi. Tarayıcıda açmayı dene.";
+    self.status.hidden = NO;
 }
-- (void)external:(id)sender {
-    NSURL *url = self.web.URL;
-    [NSWorkspace.sharedWorkspace openURL:spotifyPage(url) ? url : self.original];
+- (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    [self webView:view didFailNavigation:navigation withError:error];
 }
-- (void)selectProfile:(id)sender {
-    NSURL *url = self.web.URL;
-    if (spotifyPage(url) && self.selectUser(url.absoluteString.UTF8String)) {
-        [self close];
-    } else {
-        self.window.title = @"Önce sonuçlardan bir profil aç";
-    }
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    self.status.stringValue = @"Spotify yanıt vermedi. Geri’ye bas.";
+    self.status.hidden = NO;
 }
 @end
 
-void monify_profiles(const char *link, ProfileSink sink) {
+void monify_hide_profiles(void) {
+    if (!pane) return;
+    pane.view.navigationDelegate = nil;
+    [pane.view stopLoading];
+    [pane.view removeFromSuperview];
+    [pane.status removeFromSuperview];
+    pane = nil;
+    [hostView.window makeFirstResponder:hostView];
+}
+
+void monify_forget_profiles(void) {
+    monify_hide_profiles();
+    profileStore = nil;
+}
+
+void monify_profile_action(int action, void (*selectUser)(const char *)) {
+    if (!pane) return;
+    NSURL *url = pane.view.URL;
+    if (action == 1) {
+        if (pane.view.canGoBack) [pane.view goBack];
+        else [pane.view loadRequest:[NSURLRequest requestWithURL:pane.search]];
+    } else if (action == 2) {
+        [NSWorkspace.sharedWorkspace openURL:spotifyPage(url) ? url : pane.search];
+    } else if (action == 3 && spotifyPage(url)) {
+        selectUser(url.absoluteString.UTF8String);
+    }
+}
+
+// Coordinates are fractional so app zoom, Retina and view flipping are independent.
+void monify_profile_frame(const char *link, double x, double y, double width, double height) {
+    if (!hostView || !link || height <= 0 || width <= 0) return;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:link]];
     if (!spotifyPage(url)) return;
-    if (!profiles) {
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1020,690)
-            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
-            backing:NSBackingStoreBuffered defer:NO];
-        profiles = [[ProfilesWindow alloc] initWithWindow:window];
-        window.delegate = profiles;
-        window.releasedWhenClosed = NO;
-        window.contentMinSize = NSMakeSize(560,380);
-        [window center];
+    if (!pane) {
+        pane = [ProfilePane new];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        if (!profileStore) profileStore = WKWebsiteDataStore.nonPersistentDataStore;
+        config.websiteDataStore = profileStore;
+        config.defaultWebpagePreferences.preferredContentMode = WKContentModeDesktop;
+        // WebKit omits the Safari product token by default. The mobile search page
+        // treats the final "users" segment as the query instead of a category.
+        config.applicationNameForUserAgent = @"Version/18.5 Safari/605.1.15 Monify";
         config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
-        WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,1020,642) configuration:config];
-        profiles.web = web;
-        web.navigationDelegate = profiles;
-        web.allowsBackForwardNavigationGestures = YES;
-        web.autoresizingMask = NSViewWidthSizable|NSViewHeightSizable;
-        [window.contentView addSubview:web];
-        NSStackView *buttons = [NSStackView stackViewWithViews:@[
-          [NSButton buttonWithTitle:@"Geri" target:profiles action:@selector(back:)],
-          [NSButton buttonWithTitle:@"Profili Monify’da göster" target:profiles action:@selector(selectProfile:)],
-          [NSButton buttonWithTitle:@"Tarayıcıda aç" target:profiles action:@selector(external:)]
-        ]];
-        [buttons setFrame:NSMakeRect(12,652,buttons.fittingSize.width,28)];
-        buttons.autoresizingMask = NSViewMinYMargin;
-        [window.contentView addSubview:buttons];
+        pane.view = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+        pane.view.navigationDelegate = pane;
+        pane.view.wantsLayer = YES;
+        pane.view.layer.cornerRadius = 16;
+        pane.view.layer.masksToBounds = YES;
+        pane.view.underPageBackgroundColor = [NSColor colorWithWhite:0.07 alpha:1];
+        [pane.view setAllMediaPlaybackSuspended:YES completionHandler:nil];
+        [hostView addSubview:pane.view positioned:NSWindowAbove relativeTo:nil];
+        pane.status = [NSTextField labelWithString:@"Spotify yükleniyor…"];
+        pane.status.alignment = NSTextAlignmentCenter;
+        pane.status.textColor = NSColor.whiteColor;
+        pane.status.backgroundColor = [NSColor colorWithWhite:0.10 alpha:1];
+        pane.status.drawsBackground = YES;
+        [hostView addSubview:pane.status positioned:NSWindowAbove relativeTo:pane.view];
     }
-    profiles.window.title = @"Monify · Spotify profilleri";
-    profiles.original = url;
-    profiles.selectUser = sink;
-    [profiles.web loadRequest:[NSURLRequest requestWithURL:url]];
-    [profiles showWindow:nil];
+    CGFloat w = NSWidth(hostView.bounds), h = NSHeight(hostView.bounds);
+    NSRect frame = NSIntegralRect(NSMakeRect(x*w, (hostView.isFlipped ? y : 1-y-height)*h, width*w, height*h));
+    if (!NSEqualRects(pane.view.frame, frame)) {
+        pane.view.frame = frame;
+        pane.view.pageZoom = MIN(1.0, MAX(0.55, frame.size.width/1000.));
+        pane.status.frame = NSMakeRect(NSMinX(frame)+14, NSMidY(frame)-12, NSWidth(frame)-28, 24);
+    }
+    if (![url isEqual:pane.search]) {
+        pane.search = url;
+        pane.status.stringValue = @"Spotify yükleniyor…";
+        pane.status.hidden = NO;
+        [pane.view loadRequest:[NSURLRequest requestWithURL:url]];
+    }
 }

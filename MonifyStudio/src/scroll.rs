@@ -67,7 +67,7 @@ impl Scroll {
         } else if self.precise {
             // macOS already sends momentum as pixel deltas. Only bridge
             // irregular sample spacing, without adding a second fling.
-            let fraction = -(-dt / 0.018).exp_m1();
+            let fraction = -(-dt / 0.011).exp_m1();
             self.position.set(self.offset() + distance * fraction);
         } else {
             // Critical damping distributes wheel steps over multiple frames.
