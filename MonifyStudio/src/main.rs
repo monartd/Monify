@@ -10,6 +10,7 @@ mod model;
 mod playback;
 mod preferences;
 mod preview;
+mod profiles;
 mod scroll;
 mod spotify;
 mod style;
@@ -67,8 +68,7 @@ struct Studio {
     local: Vec<Item>,
     feeds: HashMap<Feed, Results>,
     names: HashMap<Source, Item>,
-    profile_view: Option<(String, [f64; 4])>,
-    profile_visible: bool,
+    people: profiles::Directory,
     eq_preview: Option<rustify_audio::Player>,
     query: String,
     focus_search: bool,
@@ -118,6 +118,7 @@ struct Studio {
     response: Option<equalizer::ResponseCurve>,
     spectrum: rustify_audio::Spectrum,
     levels: [f32; 40],
+    pending_copy: Option<(Source, Item, Instant)>,
     pending_local: Option<(Item, usize, Instant)>,
     notice: Option<String>,
 }
@@ -199,8 +200,7 @@ impl Studio {
             local: vec![],
             feeds: HashMap::new(),
             names: HashMap::new(),
-            profile_view: None,
-            profile_visible: false,
+            people: profiles::Directory::default(),
             eq_preview: None,
             query: String::new(),
             focus_search: false,
@@ -250,6 +250,7 @@ impl Studio {
             spectrum: Default::default(),
             levels: [0.; 40],
             pending_local: None,
+            pending_copy: None,
             notice: None,
         }
     }
@@ -301,10 +302,6 @@ impl Studio {
         }
     }
     fn feed(&mut self, f: Feed, load_more: bool) {
-        // A display name belongs to Spotify's profile page, not catalog pagination.
-        if matches!(&f, Feed::Search(q, Kind::People) if !q.starts_with('@')) {
-            return;
-        }
         if !self.logged {
             return;
         }
@@ -316,6 +313,22 @@ impl Studio {
             })
         {
             self.feeds.remove(&remove);
+        }
+        if !load_more
+            && let Feed::Search(term, Kind::People) = &f
+            && !self.feeds.get(&f).is_some_and(|p| p.busy)
+        {
+            let items = self.people.matches(term);
+            self.feeds.insert(
+                f.clone(),
+                Results {
+                    items,
+                    busy: true,
+                    ..Default::default()
+                },
+            );
+            self.action(Action::Read(f, 0));
+            return;
         }
         let data = self.feeds.entry(f.clone()).or_default();
         if data.busy || (load_more && !data.more) {
@@ -418,6 +431,7 @@ impl Studio {
         }
         self.eq_preview = None;
         self.pending_local = None;
+        self.pending_copy = None;
         self.pending_play = None;
         self.awaiting = None;
         if t.file() {
@@ -491,6 +505,7 @@ impl Studio {
         }
     }
     fn toggle(&mut self) {
+        self.pending_copy = None;
         self.eq_preview = None;
         if self.deck.online() {
             if !self.deck.paused {
@@ -536,6 +551,7 @@ impl Studio {
         self.deck.adjacent(next, auto)
     }
     fn skip(&mut self, next: bool) {
+        self.pending_copy = None;
         if self.deck.online() {
             self.action(if next { Action::Next } else { Action::Previous })
         } else if let Some(idx) = self.next_index(next, false) {
@@ -586,6 +602,21 @@ impl Studio {
                         self.friends.latest.insert(name, song);
                     }
                 }
+                Event::EqCopy(source, file) => {
+                    if self.page == Page::Fx
+                        && self
+                            .deck
+                            .current
+                            .as_ref()
+                            .is_some_and(|t| t.source == source)
+                    {
+                        if let Some(file) = file {
+                            self.continue_locally(file);
+                        } else {
+                            self.notice = Some("Okunabilir ses dosyası bulunamadı.".into());
+                        }
+                    }
+                }
                 Event::EqFile(file) => {
                     if self.page == Page::Fx {
                         if let Some(item) = file {
@@ -624,17 +655,19 @@ impl Studio {
                     self.login_error.clone_from(&e);
                     self.notice = Some(e)
                 }
-                Event::Profile(t) => self.profile = Some(t),
-                Event::OpenProfile(user) => {
-                    if self.logged
-                        && let Source::User(key) = &user
-                        && let Some(t) = spotify::user(key, "")
-                    {
-                        self.select(t, &[]);
+                Event::Profile(t) => {
+                    if self.logged {
+                        if let Some(mut me) = spotify::user(&t.album, &t.title) {
+                            me.art.clone_from(&t.art);
+                            self.people.remember(&me);
+                        }
+                        self.profile = Some(t);
                     }
                 }
+                Event::AvatarDone(denied) => self.people.image_done(denied),
                 Event::UserInfo(t) => {
                     if self.logged {
+                        self.people.remember(&t);
                         self.names.insert(t.source.clone(), t.clone());
                         for (feed, page) in &mut self.feeds {
                             if matches!(feed, Feed::Search(_, Kind::People | Kind::All))
@@ -717,12 +750,39 @@ impl Studio {
                     }
                 }
                 Event::Failed(f, e) => {
-                    let page = self.feeds.entry(f).or_default();
+                    if !self.logged {
+                        continue;
+                    }
+                    if let Feed::Lookup(Source::User(id)) = &f
+                        && self.page == Page::Spotify(f.clone())
+                        && let Some(user) = self.people.matches(&format!("@{id}")).pop()
+                    {
+                        self.feeds.remove(&f);
+                        self.names.insert(user.source.clone(), user.clone());
+                        self.enter(Page::Spotify(Feed::Collection(user.source)));
+                        continue;
+                    }
+                    let page = self.feeds.entry(f.clone()).or_default();
                     page.busy = false;
-                    page.error = e.clone();
+                    page.error = e;
+                    if let Feed::Collection(Source::User(id)) = &f
+                        && page.items.is_empty()
+                    {
+                        page.items = self.people.lists(id);
+                    }
                 }
                 Event::Data(f, offset, mut items, more) => {
                     if !self.logged {
+                        continue;
+                    }
+                    for item in &items {
+                        self.people.remember(item);
+                    }
+                    if matches!(f, Feed::Search(_, Kind::All | Kind::List | Kind::People)) {
+                        self.people.remember_search_results(&items);
+                    }
+                    if let Feed::Search(term, Kind::People) = &f {
+                        self.people_page(&f, term, offset, more);
                         continue;
                     }
                     if let Feed::Lookup(_) = &f
@@ -761,7 +821,7 @@ impl Studio {
                             }
                         }
                     }
-                    if let Feed::Search(q, Kind::People | Kind::All) = &f {
+                    if let Feed::Search(q, Kind::All) = &f {
                         let mut owners = Vec::new();
                         for list in items.iter().chain(self.feed_items(&Feed::Lists)) {
                             if matches!(list.source, Source::Playlist(_))
@@ -811,11 +871,7 @@ impl Studio {
                     self.library_cache.clear();
                     self.sidebar_order = None;
                     self.login_started = None;
-                    self.profile_view = None;
                     self.eq_preview = None;
-                    if self.bus.1.is_some() {
-                        mac::forget_profiles()
-                    }
                     if self.logged && self.bus.1.is_some() {
                         mac::stop()
                     }
@@ -838,6 +894,8 @@ impl Studio {
                     self.session = None;
                     self.feeds.clear();
                     self.names.clear();
+                    self.people = profiles::Directory::default();
+                    self.pending_copy = None;
                     self.query.clear();
                     self.future.clear();
                     self.history.clear();
@@ -909,9 +967,15 @@ impl Studio {
         if self.bus.1.is_none() && (self.session.is_some() || self.images.is_some()) {
             ctx.request_repaint_after(Duration::from_millis(250))
         }
-        if let Some((_, _, stamp)) = &self.pending_local {
+        if let Some(stamp) = self
+            .pending_local
+            .as_ref()
+            .map(|v| v.2)
+            .or_else(|| self.pending_copy.as_ref().map(|v| v.2))
+        {
             if stamp.elapsed() > Duration::from_secs(6) {
                 self.pending_local = None;
+                self.pending_copy = None;
                 self.notice = Some("Spotify duraklatma isteğini henüz onaylamadı.".into())
             } else {
                 ctx.request_repaint_after(Duration::from_millis(500))
@@ -1005,9 +1069,6 @@ impl Studio {
 }
 impl Drop for Studio {
     fn drop(&mut self) {
-        if self.profile_view.is_some() && self.bus.1.is_some() {
-            mac::hide_profiles()
-        }
         if self.logged && self.bus.1.is_some() {
             mac::stop()
         }
@@ -1135,7 +1196,6 @@ impl App for Studio {
             }
         }
         let layer = ctx.layer(Id::new("studio"), Order::Content);
-        self.profile_visible = false;
         self.draw(&mut Canvas {
             c: ctx,
             skin,
@@ -1143,9 +1203,6 @@ impl App for Studio {
             clip: full,
             mask: 0,
         });
-        if !self.profile_visible && self.profile_view.take().is_some() && self.bus.1.is_some() {
-            mac::hide_profiles()
-        }
     }
 }
 fn main() -> Result<(), String> {

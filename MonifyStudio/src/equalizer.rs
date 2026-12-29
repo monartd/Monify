@@ -59,6 +59,99 @@ impl Studio {
         }
     }
 
+    // A local copy must be chosen explicitly or be an unambiguous match
+    // in the user's imported library. Never read samples from a streaming player.
+    fn matching_copy(&self) -> Option<Item> {
+        let current = self.deck.current.as_ref()?;
+        if !matches!(current.source, Source::Track(_)) {
+            return None;
+        }
+        let mut candidates = self.local.iter().filter(|file| {
+            file.file()
+                && file.duration > 0
+                && current.duration > 0
+                && file.duration.abs_diff(current.duration) <= 3000
+                && !current.title.is_empty()
+                && !current.detail.is_empty()
+                && file.detail != "Bu Mac"
+                && spotify::fold(&file.title) == spotify::fold(&current.title)
+                && spotify::fold(&file.detail) == spotify::fold(&current.detail)
+        });
+        let file = candidates.next()?;
+        candidates.next().is_none().then(|| file.clone())
+    }
+
+    pub(super) fn continue_locally(&mut self, file: Item) {
+        let Some(current) = self.deck.current.as_ref() else {
+            return;
+        };
+        if !matches!(current.source, Source::Track(_))
+            || !file.file()
+            || self.pending_local.is_some()
+            || self.pending_play.is_some()
+        {
+            return;
+        }
+        if file.duration == 0
+            || current.duration == 0
+            || file.duration.abs_diff(current.duration) > 3000
+            || self.deck.position() >= file.duration
+        {
+            self.notice = Some("Dosyanın süresi çalan parçayla uyuşmuyor.".into());
+            return;
+        }
+        let original = current.source.clone();
+        if !self.deck.paused {
+            self.awaiting = None;
+            self.pending_copy = Some((original, file, Instant::now()));
+            self.action(Action::Pause);
+            return;
+        }
+        let at = self.deck.position();
+        let previous = self.prefs.eq;
+        self.prefs.eq = true;
+        if let Err(e) = self.deck.start_copy(file.clone(), &self.prefs, at) {
+            self.prefs.eq = previous;
+            self.notice = Some(format!("Yerel kopya açılamadı. {e}"));
+            return;
+        }
+        self.modified();
+        // Keep the remaining queue. Only the current entry becomes a local file.
+        if let Some(entry) = self
+            .deck
+            .queue
+            .get_mut(self.deck.pos)
+            .filter(|t| t.source == original)
+        {
+            *entry = file;
+        } else {
+            self.deck.queue = vec![file];
+            self.deck.pos = 0;
+        }
+    }
+
+    fn choose_copy(&mut self) {
+        if let Some(file) = self.matching_copy() {
+            self.continue_locally(file);
+            return;
+        }
+        let Some(current) = &self.deck.current else {
+            return;
+        };
+        let source = current.source.clone();
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title(format!(
+                "{} · Aynı parçanın yerel kopyasını seç",
+                current.title
+            ))
+            .add_filter("Ses", &["wav", "mp3", "flac", "ogg", "m4a", "aac"])
+            .pick_file()
+        {
+            let bus = self.bus.clone();
+            thread::spawn(move || bus.send(Event::EqCopy(source, Item::local(path))));
+        }
+    }
+
     fn choose_eq_file(&mut self) {
         self.eq_preview = None;
         if let Some(path) = rfd::FileDialog::new()
@@ -91,44 +184,64 @@ impl Studio {
             self.prefs.pro = !self.prefs.pro;
             changed = true
         }
-        if u.button(
-            rect(x + w - 96., y + 4., 96., 36.),
+        let power = rect(x + w - 96., y + 4., 96., 36.);
+        if online {
+            u.middle(power, "Pasif", 14., s.muted);
+        } else if u.button(
+            power,
             if self.prefs.eq { "Açık" } else { "Kapalı" },
             self.prefs.eq,
         ) {
             self.prefs.eq = !self.prefs.eq;
             changed = true
         }
-        let test = self.deck.player.is_none();
-        let space = if test { 278. } else { 134. };
+        let idle = self.deck.player.is_none() && !online;
+        let track = online
+            && self
+                .deck
+                .current
+                .as_ref()
+                .is_some_and(|t| matches!(t.source, Source::Track(_)));
         let status = if preview {
             "Test sesi · 6 sn"
+        } else if self.pending_copy.is_some() {
+            "Duraklatma bekleniyor…"
         } else if online {
-            "Spotify yayınına uygulanmaz"
-        } else if test {
+            "Spotify · Yerel kopya gerekli"
+        } else if idle {
             "Yerel dosya seç"
         } else {
-            "Yerel dosya"
+            self.deck
+                .current
+                .as_ref()
+                .map_or("Yerel dosya", |file| file.title.as_str())
         };
-        u.text(
-            rect(x, y + 44., w - space, 32.),
-            status,
+        let extra = idle || track;
+        u.raw_text(
+            rect(x, y + 44., w - if extra { 278. } else { 134. }, 32.),
+            if extra || online {
+                lang::tr(status)
+            } else {
+                status
+            },
             13.,
             Regular,
             s.muted,
         );
-        if test {
-            let label = if preview {
-                "Testi durdur"
-            } else if !self.deck.paused {
-                "Test için duraklat"
-            } else {
-                "Test sesi"
-            };
-            if u.button(rect(x + w - 272., y + 44., 142., 32.), label, preview) {
-                self.preview_eq();
-                u.c.request_repaint();
+        let action = rect(x + w - 272., y + 44., 142., 32.);
+        if track {
+            if u.button(action, "Kopyayla sürdür", false) && self.pending_copy.is_none() {
+                self.choose_copy();
             }
+        } else if idle
+            && u.button(
+                action,
+                if preview { "Testi durdur" } else { "Test sesi" },
+                preview,
+            )
+        {
+            self.preview_eq();
+            u.c.request_repaint();
         }
         if u.button(rect(x + w - 122., y + 44., 122., 32.), "Dosya çal", false) {
             self.choose_eq_file();

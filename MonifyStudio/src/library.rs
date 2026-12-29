@@ -553,6 +553,13 @@ impl Studio {
             if !r.intersects(&u.clip) {
                 continue;
             }
+            if !self.scroll.moving()
+                && matches!(&items.page, Page::Spotify(feed @ Feed::Search(_, Kind::People)) if self.feeds.get(feed).is_some_and(|r| !r.busy && r.error.is_empty()))
+                && let Source::User(id) = &items.item(self, i).source
+                && items.item(self, i).art.is_empty()
+            {
+                self.request_avatar(&id.clone());
+            }
             let image = items.cover(self, i);
             let t = items.item(self, i);
             let key = (i, &items.page, &t.source);
@@ -759,6 +766,14 @@ impl Studio {
             ) {
                 self.feed(f.clone(), p.offset > 0)
             }
+        } else if matches!(f, Feed::Search(_, Kind::People)) && p.items.is_empty() {
+            u.text(
+                row,
+                "Eşleşen profil yok. @kimlik veya profil bağlantısını dene.",
+                13.,
+                Regular,
+                s.muted,
+            );
         } else if p.more {
             if if self.prefs.low || matches!(f, Feed::Search(_, Kind::People)) {
                 u.button(row, "Daha fazla", false)
@@ -814,22 +829,19 @@ impl Studio {
         };
         u.text(rect(x, y + 38., w, 22.), &detail, 13.4, Regular, s.muted);
         if matches!(parent.source, Source::User(_)) {
-            if u.button(rect(x, y + 78., 160., 34.), "Spotify’da aç", false)
+            if u.button(rect(x, y + 78., 176., 34.), "Bağlantıyı kopyala", false)
                 && let Some(url) = parent.link()
-            {
-                spotify::open(&url);
-            }
-            if u.tool(
-                "profile-link",
-                rect(x + 166., y + 78., 34., 34.),
-                Icon::Link,
-                false,
-            ) && let Some(url) = parent.link()
             {
                 u.c.copy_text(url);
                 self.notice = Some("Profil bağlantısı kopyalandı.".into());
             }
-            let mut heading_text = "Herkese açık çalma listeleri".to_owned();
+            let fallback = matches!(&items.page, Page::Spotify(feed) if self.feeds.get(feed).is_some_and(|r| !r.error.is_empty() && r.offset == 0 && !r.items.is_empty()));
+            let mut heading_text = if fallback {
+                "Aramada bulunan listeler"
+            } else {
+                "Herkese açık çalma listeleri"
+            }
+            .to_owned();
             if items.len > 0 {
                 heading_text.push_str(&format!(" · {}{}", items.len, if more { "+" } else { "" }));
             }
@@ -927,63 +939,6 @@ impl Studio {
         }
         y + 211.
     }
-    fn people_view(&mut self, u: &mut Canvas, b: Rect, term: &str) -> f32 {
-        let y = b.top();
-        let x = b.left();
-        let narrow = b.width() < 655.;
-        let row = if narrow { y + 39. } else { y };
-        u.text(rect(x, y, 122., 32.), "Profiller", 20., Bold, u.skin.text);
-        let id = term.strip_prefix('@');
-        if u.button(
-            rect(x + 124., y, 130., 32.),
-            if id.is_some() {
-                "Ada göre ara"
-            } else {
-                "Kimlikle ara"
-            },
-            false,
-        ) {
-            let query = id.map_or_else(|| format!("@{term}"), |v| v.trim().to_owned());
-            self.go(Page::Spotify(Feed::Search(query, Kind::People)));
-            return y;
-        }
-        let right = b.right();
-        for (offset, width, label, action) in [
-            (382., 75., "Geri", 1),
-            (299., 156., "Monify’da göster", 3),
-            (135., 135., "Tarayıcıda aç", 2),
-        ] {
-            if u.button(rect(right - offset, row, width, 32.), label, false) && self.bus.1.is_some()
-            {
-                mac::profile_action(action);
-            }
-        }
-        let screen = u.c.screen;
-        let top = row + 42.;
-        let height = (b.bottom() - top - 10.).max(0.);
-        if height > 0. && self.awaiting.as_ref().is_none_or(|(_, t)| t.is_some()) {
-            self.profile_visible = true;
-            let bounds = [
-                x / screen.width(),
-                top / screen.height(),
-                b.width() / screen.width(),
-                height / screen.height(),
-            ]
-            .map(f64::from);
-            if self
-                .profile_view
-                .as_ref()
-                .is_none_or(|(q, r)| q != term || *r != bounds)
-            {
-                if self.bus.1.is_some() {
-                    mac::profile_frame(spotify::profile_search(term).as_str(), bounds);
-                }
-                self.profile_view = Some((term.to_owned(), bounds));
-            }
-        }
-        b.bottom() - 22.
-    }
-
     pub(super) fn results(&mut self, u: &mut Canvas, b: Rect) -> f32 {
         let s = u.skin;
         let mut y = b.top();
@@ -1045,35 +1000,6 @@ impl Studio {
                 }
             }
             return self.tail(u, b, y, feed.as_ref().unwrap());
-        }
-        if let Some(Feed::Search(q, Kind::People)) = &feed {
-            let term = q.trim_start_matches('@').trim();
-            let unavailable = items.len == 0
-                && self
-                    .feeds
-                    .get(feed.as_ref().unwrap())
-                    .is_some_and(|p| !p.busy);
-            if !q.starts_with('@') || (unavailable && spotify::user_id(term)) {
-                return self.people_view(u, b, q);
-            }
-            if u.button(rect(b.right() - 164., y, 164., 31.), "Ada göre ara", false)
-                && !term.is_empty()
-            {
-                self.go(Page::Spotify(Feed::Search(term.to_owned(), Kind::People)));
-                return y;
-            }
-        }
-        if let Some(Feed::Lookup(Source::User(id))) = &feed
-            && let Some(url) = spotify::user(id, "").and_then(|t| t.link())
-        {
-            if u.button(
-                rect(b.left(), y, b.width(), 35.),
-                "Profili Spotify’da görüntüle",
-                false,
-            ) {
-                spotify::open(&url);
-            }
-            y += 45.;
         }
         if let Some(Feed::Collection(key)) = &feed
             && let Some(parent) = self.names.get(key).cloned()

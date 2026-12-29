@@ -223,6 +223,19 @@ impl Studio {
         self.deck.paused = paused;
         self.deck.progress = progress;
         self.deck.stamp = Instant::now();
+        if let Some((source, _, _)) = &self.pending_copy {
+            if self
+                .deck
+                .current
+                .as_ref()
+                .is_none_or(|t| t.source != *source)
+            {
+                self.pending_copy = None;
+            } else if paused && let Some((_, file, _)) = self.pending_copy.take() {
+                self.continue_locally(file);
+                return;
+            }
+        }
         if paused
             && let Some((item, idx, _)) = self.pending_local.take()
             && self

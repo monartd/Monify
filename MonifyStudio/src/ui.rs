@@ -818,6 +818,26 @@ impl Studio {
         };
         if let Some(image) = image {
             u.image(r, radius, image)
+        } else if let Source::User(id) = &t.source {
+            // Do not substitute a playlist cover for an unavailable user photo.
+            let hue = id
+                .bytes()
+                .fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(c as u32))
+                % 360;
+            let a = hue as f32 / 360.;
+            u.gradient(
+                r,
+                radius,
+                Color::from_hsv(a, 0.46, 0.58),
+                Color::from_hsv((a + 0.085).fract(), 0.60, 0.23),
+            );
+            let initials: String = t
+                .title
+                .split_whitespace()
+                .filter_map(|part| part.chars().next())
+                .take(2)
+                .collect();
+            u.middle(r, &initials.to_uppercase(), r.width() * 0.32, u.skin.text);
         } else {
             u.gradient(r, radius, Color::hex(0x46405e), Color::hex(0x201e32));
             u.icon(

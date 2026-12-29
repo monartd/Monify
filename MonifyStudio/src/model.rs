@@ -124,6 +124,7 @@ pub struct Device {
 }
 pub enum Event {
     EqFile(Option<Item>),
+    EqCopy(Source, Option<Item>),
     Local(Vec<Item>),
     Listen(String, Option<(String, u64)>),
     Media(i32),
@@ -134,8 +135,8 @@ pub enum Event {
     SdkToken(u64, String),
     Sdk(serde_json::Value),
     Profile(Item),
-    OpenProfile(Source),
     UserInfo(Item),
+    AvatarDone(bool),
     Saved(Source, bool, bool),
     Browser(u64, serde_json::Value),
     PlaybackFailed {
@@ -458,6 +459,32 @@ impl Deck {
                 ..Default::default()
             },
         )
+    }
+    pub fn start_copy(&mut self, t: Item, p: &Prefs, at: u64) -> Result<(), String> {
+        let Source::File(path) = &t.source else {
+            return Err("Geçersiz kaynak".into());
+        };
+        let reader = StreamDecoder::file(path)?
+            .transposed(p.shift())
+            .cubic(p.quality);
+        // Cue paused so the beginning of the local recording is never audible.
+        let player = Player::cue_decoder(
+            reader,
+            t.duration,
+            (!p.output.is_empty()).then_some(&p.output),
+            self.eq.clone(),
+            p.volume(),
+        )?;
+        player.seek_ms(at)?;
+        self.stop();
+        self.player = Some(player);
+        self.apply(p);
+        self.current = Some(t);
+        self.paused = false;
+        if let Some(player) = &self.player {
+            player.resume();
+        }
+        Ok(())
     }
     pub fn start(&mut self, t: Item, p: &Prefs) -> Result<(), String> {
         let Source::File(path) = &t.source else {

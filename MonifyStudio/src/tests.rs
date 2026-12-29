@@ -185,6 +185,32 @@ fn device_silence() {
     assert!(test.position_ms() > 0 && !test.is_lost());
     app.enter(Page::Settings);
     assert!(app.eq_preview.is_none());
+    // Simulated streaming state and a generated, silent WAV. No Spotify audio.
+    let mut original = item(1);
+    original.duration = 2000;
+    let copy = Item::local(path.clone()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    app.prefs.eq = false;
+    app.prefs.fx = 1;
+    app.deck.current = Some(original.clone());
+    app.deck.queue = vec![original.clone(), item(2)];
+    app.deck.pos = 0;
+    app.deck.paused = false;
+    app.deck.progress = 710;
+    app.continue_locally(copy.clone());
+    assert!(matches!(rx.try_recv(), Ok(Action::Pause)));
+    assert!(app.deck.player.is_none());
+    app.playing(original, true, 830);
+    let player = app.deck.player.as_ref().unwrap();
+    assert!(app.prefs.eq && !app.deck.paused);
+    assert_eq!(app.deck.current, Some(copy));
+    assert_eq!(app.deck.queue[1], item(2));
+    thread::sleep(Duration::from_millis(230));
+    assert!(player.position_ms() >= 830 && !player.is_lost());
+    println!("Local copy playback {} ms", player.position_ms());
+    app.deck.stop();
     let _ = std::fs::remove_file(path);
 }
 #[test]
@@ -699,23 +725,88 @@ fn large_library_scroll_steps() {
 }
 
 #[test]
-fn name_search_routes_to_the_inline_pane_without_requesting_playlist_pages() {
+fn name_search_uses_cached_profiles_and_continues_after_empty_batches() {
     let mut app = Studio::new(Prefs::default());
     let (tx, rx) = mpsc::channel();
     app.session = Some(tx);
     app.logged = true;
-    let mut h = Headless::new(1434, 860, 1.).unwrap();
-    for name in ["ali", "İpek"] {
-        app.enter(Page::Spotify(Feed::Search(name.into(), Kind::People)));
-        step(&mut h, &mut app, &[]);
-        let (term, [x, y, w, height]) = app.profile_view.clone().unwrap();
-        assert_eq!(term, name);
-        assert!(x > 0. && y > 0. && w > 0.5 && height > 0.4 && x + w <= 1. && y + height < 1.);
-        assert!(rx.try_recv().is_err());
+    let f = Feed::Search("ali".into(), Kind::People);
+    app.enter(Page::Spotify(f.clone()));
+    let mut ctx = Context::new();
+    for (offset, next) in [(0, 1), (1, 11), (11, 21)] {
+        assert!(matches!(rx.try_recv(),Ok(Action::Read(ref feed,pos)) if feed==&f && pos==offset));
+        app.bus.send(Event::Data(f.clone(), next, vec![], true));
+        app.events(&mut ctx);
+        assert!(app.feeds[&f].busy);
     }
-    app.enter(Page::Fx);
+    assert!(matches!(rx.try_recv(), Ok(Action::Read(_, 21))));
+    let list = |id: &str, name: &str| {
+        spotify::parse(&serde_json::json!({
+            "type":"playlist", "id":"test", "owner":{"id":id,"display_name":name}
+        }))
+        .unwrap()
+    };
+    app.bus.send(Event::Data(
+        f.clone(),
+        25,
+        vec![
+            list("id1", "Alix"),
+            list("id2", "ALİ"),
+            list("id2", "ALİ"),
+            list("id3", "Can"),
+        ],
+        false,
+    ));
+    app.events(&mut ctx);
+    assert_eq!(app.feed_items(&f).len(), 2);
+    assert_eq!(app.feed_items(&f)[0].title, "ALİ");
+    assert_eq!(app.people.matches("@id1")[0].title, "Alix");
+    assert!(app.people.matches("@id").is_empty());
+    let cached = list("id1", "Alix");
+    app.people
+        .remember_search_results(std::slice::from_ref(&cached));
+    let profile = Feed::Collection(Source::User("id1".into()));
+    app.bus
+        .send(Event::Failed(profile.clone(), "Restricted".into()));
+    app.events(&mut ctx);
+    assert_eq!(app.feed_items(&profile), &[cached]);
+    let private = list("private-owner", "Private");
+    app.people.remember(&private);
+    assert!(app.people.lists("private-owner").is_empty());
+    app.bus.send(Event::SignedOut);
+    app.events(&mut ctx);
+    assert!(app.people.matches("ali").is_empty());
+}
+
+#[test]
+fn compact_profile_grid_renders_in_all_languages_and_requests_one_visible_avatar() {
+    let mut h = Headless::new(890, 615, 1.).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut app = Studio::new(Prefs::default());
+    app.session = Some(tx);
+    app.logged = true;
+    let f = Feed::Search("ali".into(), Kind::People);
+    app.enter(Page::Spotify(f.clone()));
+    assert!(matches!(rx.try_recv(), Ok(Action::Read(_, 0))));
+    let lists = (0..32)
+        .map(|i| Item {
+            source: Source::Playlist(format!("list{i}")),
+            album: format!("owner{i}"),
+            detail: "Ali".into(),
+            ..item(i)
+        })
+        .collect();
+    app.bus.send(Event::Data(f.clone(), 33, lists, false));
+    for i in 0..lang::NAMES.len() {
+        app.prefs.lang = i;
+        step(&mut h, &mut app, &[]);
+    }
+    assert_eq!(app.feed_items(&f).len(), 32);
+    assert!(matches!(rx.try_recv(), Ok(Action::UserImage(_))));
+    assert!(rx.try_recv().is_err());
+    app.bus.send(Event::AvatarDone(true));
     step(&mut h, &mut app, &[]);
-    assert!(app.profile_view.is_none());
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -725,11 +816,11 @@ fn same_name_profiles_are_distinct_and_open_inside_monify() {
     app.session = Some(tx);
     app.logged = true;
     let mut h = Headless::new(1434, 860, 1.).unwrap();
-    let f = Feed::Search("@Ali".into(), Kind::People);
+    let f = Feed::Search("Ali".into(), Kind::People);
     app.enter(Page::Spotify(f.clone()));
     assert!(matches!(rx.try_recv(),Ok(Action::Read(ref feed,0)) if feed==&f));
     let a = spotify::user("ali.one", "Ali").unwrap();
-    let b = spotify::user("ali-two", "Ali").unwrap();
+    let b = spotify::user("ali.two", "Ali").unwrap();
     app.bus.send(Event::Data(
         f.clone(),
         3,
@@ -749,7 +840,31 @@ fn same_name_profiles_are_distinct_and_open_inside_monify() {
     assert_eq!(app.feed_items(&f)[0].art, full.art);
     app.back(true);
     assert_eq!(app.page, Page::Spotify(f));
-    assert_eq!(app.query, "@Ali");
+    assert_eq!(app.query, "Ali");
+}
+
+#[test]
+fn local_copy_never_takes_over_a_different_track() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    app.logged = true;
+    app.deck.current = Some(item(1));
+    app.deck.paused = false;
+    let copy = Item {
+        source: Source::File("test.wav".into()),
+        ..item(1)
+    };
+    app.continue_locally(Item {
+        duration: 44000,
+        ..copy.clone()
+    });
+    assert!(rx.try_recv().is_err());
+    app.continue_locally(copy);
+    assert!(matches!(rx.try_recv(), Ok(Action::Pause)));
+    app.playing(item(2), true, 0);
+    assert!(app.pending_copy.is_none() && app.deck.player.is_none());
+    assert_eq!(app.deck.current, Some(item(2)));
 }
 
 #[test]
@@ -817,5 +932,50 @@ fn transition_durations_are_persistent_and_old_settings_load() {
                 .transition_ms(),
             ms
         );
+    }
+}
+
+#[test]
+#[ignore = "requires an existing Monify login and makes live metadata requests"]
+fn profile_search_with_saved_session() {
+    // Exercise the same session and pagination as the app. No browser,
+    // playback SDK, artwork download or printing account details.
+    let mut app = Studio::new(Prefs::default());
+    let (send, recv) = mpsc::channel();
+    app.session = Some(spotify::connect(Bus(send, None), true));
+    let feed = Feed::Search("ali".into(), Kind::People);
+    let mut ctx = Context::new();
+    loop {
+        match recv
+            .recv_timeout(Duration::from_secs(16))
+            .expect("catalog timeout")
+        {
+            Event::SignedIn { .. } => {
+                app.logged = true;
+                app.enter(Page::Spotify(feed.clone()));
+            }
+            Event::SignedOut | Event::LoginFailed(_) => panic!("No active Monify session"),
+            Event::Failed(_, e) => panic!("Catalog error: {e}"),
+            event => {
+                app.bus.send(event);
+                app.events(&mut ctx);
+                if let Some(page) = app.feeds.get(&feed)
+                    && !page.busy
+                {
+                    println!(
+                        "Profile matches {}, offset {}",
+                        page.items.len(),
+                        page.offset
+                    );
+                    assert!(!page.items.is_empty());
+                    assert!(
+                        page.items
+                            .iter()
+                            .all(|item| matches!(item.source, Source::User(_)))
+                    );
+                    break;
+                }
+            }
+        }
     }
 }

@@ -117,39 +117,3 @@ pub fn reading(text: &str, japanese: bool, kana: bool) -> Option<String> {
         Some(out)
     }
 }
-
-unsafe extern "C" {
-    fn monify_profile_frame(url: *const c_char, x: f64, y: f64, w: f64, h: f64);
-    fn monify_profile_action(action: i32, select: extern "C" fn(*const c_char));
-    fn monify_hide_profiles();
-    fn monify_forget_profiles();
-}
-
-pub fn profile_frame(url: &str, bounds: [f64; 4]) {
-    if let Ok(url) = CString::new(url) {
-        let [x, y, w, h] = bounds;
-        unsafe { monify_profile_frame(url.as_ptr(), x, y, w, h) }
-    }
-}
-pub fn forget_profiles() {
-    unsafe { monify_forget_profiles() }
-}
-pub fn hide_profiles() {
-    unsafe { monify_hide_profiles() }
-}
-pub fn profile_action(action: i32) {
-    extern "C" fn on_user(url: *const c_char) {
-        let Some(bus) = MEDIA.get() else { return };
-        if url.is_null() {
-            return;
-        }
-        // Only called synchronously from the native button, never by the page.
-        let url = unsafe { CStr::from_ptr(url) }.to_string_lossy();
-        if let Some(user @ crate::model::Source::User(_)) = crate::spotify::link(&url) {
-            bus.send(Event::OpenProfile(user))
-        } else {
-            bus.send(Event::Error("Önce sonuçlardan bir profil aç.".into()))
-        }
-    }
-    unsafe { monify_profile_action(action, on_user) }
-}

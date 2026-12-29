@@ -35,8 +35,10 @@ pub fn user_id(s: &str) -> bool {
         && s.chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
+pub fn fold(s: &str) -> String {
+    s.to_lowercase().replace(['\u{307}'], "").replace('ı', "i")
+}
 pub fn matches_user(key: &str, name: &str, term: &str) -> bool {
-    let fold = |s: &str| s.to_lowercase().replace(['\u{307}'], "").replace('ı', "i");
     let term = fold(term.trim_start_matches('@').trim());
     !term.is_empty() && (fold(key).contains(&term) || fold(name).contains(&term))
 }
@@ -182,7 +184,24 @@ pub fn parse(v: &Value) -> Option<Item> {
         duration: item["duration_ms"].as_u64().unwrap_or(0),
         art,
         album: if matches!(item["type"].as_str(), Some("playlist")) {
-            text(&item["owner"]["id"])
+            let owner = &item["owner"];
+            owner["id"]
+                .as_str()
+                .filter(|id| user_id(id))
+                .map(str::to_owned)
+                .or_else(|| {
+                    [
+                        owner["uri"].as_str(),
+                        owner["external_urls"]["spotify"].as_str(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|url| match link(url) {
+                        Some(Source::User(key)) => Some(key),
+                        _ => None,
+                    })
+                })
+                .unwrap_or_default()
         } else {
             text(&item["album"]["name"])
         },
@@ -257,24 +276,6 @@ fn query(feed: &Feed, offset: usize) -> Result<(Url, &'static str), String> {
     drop(qs);
     Ok((url, field))
 }
-pub fn profile_search(term: &str) -> Url {
-    if let Some(id) = term
-        .trim()
-        .strip_prefix('@')
-        .map(str::trim)
-        .filter(|id| user_id(id))
-    {
-        let mut url = Url::parse("https://open.spotify.com/user").unwrap();
-        url.path_segments_mut().unwrap().push(id);
-        return url;
-    }
-    let mut url = Url::parse("https://open.spotify.com/search").unwrap();
-    url.path_segments_mut()
-        .unwrap()
-        .push(term.trim())
-        .push("users");
-    url
-}
 pub fn link(term: &str) -> Option<Source> {
     let url;
     let (kind, key) = if let Some(uri) = term.strip_prefix("spotify:") {
@@ -311,6 +312,7 @@ pub fn link(term: &str) -> Option<Source> {
 }
 pub enum Action {
     Read(Feed, usize),
+    UserImage(String),
     Token(u64),
     BrowserToken(mpsc::SyncSender<String>),
     Profile,
@@ -552,23 +554,47 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
                     _ => {}
                 }
             }
-            // Exact IDs are the only user query the Web API supports. Never
-            // treat a list search page as a page of person matches.
             if let Feed::Search(term, Kind::People) = f {
+                // Request the exact ID once. Further pages are catalog searches
+                // for playlists, whose owners are indexed by the native UI.
                 let key = term.trim_start_matches('@').trim();
-                let mut hits = Vec::new();
-                if user_id(key) {
+                let exact = term.starts_with('@');
+                if *offset == 0 && user_id(key) {
+                    let mut found = vec![];
                     match load(&Feed::Lookup(Source::User(key.into())), 0) {
-                        Ok(Event::Data(_, _, data, _)) => hits = data,
-                        Err(e) if e == http_error(403) || e == http_error(404) => {}
-                        Err(e) => return Err(e),
-                        _ => {}
+                        Ok(Event::Data(_, _, data, _)) => found = data,
+                        Err(e) if e == http_error(404) => (),
+                        // A display name may not be a valid ID, and some
+                        // clients cannot access other users' profile endpoint.
+                        Err(e) if exact || e == EXPIRED || e == NETWORK || e == http_error(429) => {
+                            return Err(e);
+                        }
+                        _ => (),
+                    }
+                    b.send(Event::Data(f.clone(), 1, found, !exact));
+                } else if exact || key.is_empty() {
+                    b.send(Event::Data(f.clone(), 0, vec![], false));
+                } else {
+                    let lists = Feed::Search(key.to_owned(), Kind::List);
+                    if let Event::Data(_, next, entries, more) =
+                        load(&lists, offset.saturating_sub(1))?
+                    {
+                        b.send(Event::Data(f.clone(), next + 1, entries, more));
                     }
                 }
-                b.send(Event::Data(f.clone(), 0, hits, false));
                 return Ok(());
             }
             b.send(load(f, *offset)?);
+            return Ok(());
+        }
+        Action::UserImage(key) => {
+            let (url, _) = query(&Feed::Lookup(Source::User(key.clone())), 0)?;
+            let profile = request(c.get(url), auth)?;
+            if let Some(item) = parse(&profile)
+                && matches!(&item.source, Source::User(id) if id == key)
+            {
+                b.send(Event::UserInfo(item));
+            }
             return Ok(());
         }
         Action::Token(key) => {
@@ -587,7 +613,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
                 art: picture(&v),
                 detail: "Spotify".into(),
                 duration: 0,
-                album: String::new(),
+                album: text(&v["id"]),
                 explicit: false,
                 available: true,
             }));
@@ -816,6 +842,7 @@ fn next_action(rx: &mpsc::Receiver<Action>, pending: &mut VecDeque<Action>) -> O
                 !matches!(
                     a,
                     Action::Read(..)
+                        | Action::UserImage(_)
                         | Action::Profile
                         | Action::Saved(..)
                         | Action::Devices
@@ -866,7 +893,14 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
             }
             result
         };
-        if let Err(e) = run() {
+        let result = run();
+        if matches!(action, Action::UserImage(_)) {
+            let denied = result
+                .as_ref()
+                .is_err_and(|e| *e == http_error(403) || *e == http_error(429));
+            b.send(Event::AvatarDone(denied));
+        }
+        if let Err(e) = result {
             if e == EXPIRED {
                 return Err(e);
             }
@@ -883,7 +917,7 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
                     },
                     error: e,
                 }),
-                Action::State | Action::Profile => (),
+                Action::State | Action::Profile | Action::UserImage(_) => (),
                 _ => b.send(Event::Error(e)),
             }
         }
@@ -1189,21 +1223,22 @@ mod wire_tests {
         worker.join().unwrap()
     }
     #[test]
-    fn profile_search_uses_people_page_not_playlist_search() {
-        assert_eq!(
-            profile_search(" ali ").as_str(),
-            "https://open.spotify.com/search/ali/users"
-        );
-        assert_eq!(
-            profile_search("@ali.one").as_str(),
-            "https://open.spotify.com/user/ali.one"
-        );
-        assert_eq!(
-            profile_search("İ /?#").path(),
-            "/search/%C4%B0%20%2F%3F%23/users"
-        );
-        assert!(query(&Feed::Search("ali".into(), Kind::People), 0).is_err());
-        assert!(matches_user("a", "ALİ", "ali"));
+    fn playlist_owner_id_is_resolved_without_opening_links() {
+        for (owner, expected) in [
+            (json!({"uri":"spotify:user:ali.one"}), "ali.one"),
+            (
+                json!({"external_urls":{"spotify":"https://open.spotify.com/user/ali.two"}}),
+                "ali.two",
+            ),
+            (json!({"uri":"spotify:artist:test"}), ""),
+            (
+                json!({"external_urls":{"spotify":"https://example.com/user/ali"}}),
+                "",
+            ),
+        ] {
+            let t = parse(&json!({"type":"playlist","id":"mix","owner":owner})).unwrap();
+            assert_eq!(t.album, expected);
+        }
     }
 
     #[test]
