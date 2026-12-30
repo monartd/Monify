@@ -1016,7 +1016,14 @@ impl Studio {
         let vl = if compact { 70. } else { 104. };
         let vr = rect(r.right() - 53. - vl, cy - 13., vl, 26.);
         let icon = |i: f32| rect(vr.left() - step * i - 1., cy - step / 2., step, step);
-        if !compact && u.tool("eq", icon(5.), Icon::Sliders, self.page == Page::Fx) {
+        if !compact
+            && u.tool(
+                "eq",
+                icon(5.),
+                Icon::Sliders,
+                self.page == Page::Fx || self.monitor.is_some(),
+            )
+        {
             self.go(Page::Fx)
         }
         if u.tool(
@@ -1043,7 +1050,7 @@ impl Studio {
             } else {
                 Icon::TrackDetails
             },
-            false,
+            compact && self.monitor.is_some(),
         ) {
             if compact {
                 self.go(Page::Fx)

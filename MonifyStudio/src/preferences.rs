@@ -682,7 +682,6 @@ impl Studio {
             self.go(Page::Devices)
         }
         y += 56.;
-        y = section(u, b, y + 14., "Yerel ses");
         if link(
             u,
             b,
@@ -693,6 +692,7 @@ impl Studio {
             self.go(Page::Fx)
         }
         y += 56.;
+        y = section(u, b, y + 14., "Yerel ses");
         let prev = self.prefs.normalize;
         check!("Ses düzeyini dengele · RMS", normalize);
         if prev != self.prefs.normalize {

@@ -663,6 +663,33 @@ impl EqRuntime {
     }
 }
 
+/// A fixed stereo output stage for a host that owns the device callback.
+/// Construct before starting I/O. Changes to the shared controls ramp in place.
+pub struct StereoProcessor(EqRuntime);
+
+impl StereoProcessor {
+    pub fn new(settings: Arc<EqShared>, sample_rate: u32) -> Self {
+        Self(EqRuntime::new(settings, sample_rate as f32, 2))
+    }
+
+    /// Process normalized frames in place. Report input and output activity
+    /// without retaining the audio or requiring a spectrum reader.
+    pub fn process(&mut self, frames: &mut [[f32; 2]]) -> (bool, bool) {
+        self.0.begin_buffer();
+        let (mut signal, mut changed) = (false, false);
+        for frame in frames {
+            let dry = [finite(frame[0]), finite(frame[1])];
+            *frame = dry;
+            self.0.frame(frame, 1.);
+            for i in 0..2 {
+                signal |= dry[i].abs() > 1e-6;
+                changed |= (dry[i] - frame[i]).abs() > 1e-6;
+            }
+        }
+        (signal, changed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

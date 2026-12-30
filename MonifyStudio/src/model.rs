@@ -480,6 +480,7 @@ impl Deck {
         self.player = Some(player);
         self.apply(p);
         self.current = Some(t);
+        self.stamp = std::time::Instant::now();
         self.paused = false;
         if let Some(player) = &self.player {
             player.resume();
@@ -504,6 +505,7 @@ impl Deck {
         )?);
         self.apply(p);
         self.current = Some(t);
+        self.stamp = std::time::Instant::now();
         self.paused = false;
         Ok(())
     }

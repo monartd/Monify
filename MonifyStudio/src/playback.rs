@@ -82,6 +82,14 @@ impl Studio {
         }
     }
 
+    // A pause acknowledgment can be followed by an older "playing" snapshot.
+    // An explicit cloud play stops the local player before requesting playback.
+    pub(super) fn ignore_stream_state(&self, paused: bool) -> bool {
+        self.deck.player.is_some()
+            && !self.deck.online()
+            && (paused || self.deck.stamp.elapsed() < Duration::from_secs(2))
+    }
+
     pub(super) fn sdk(&mut self, v: serde_json::Value) {
         if !self.logged || self.remote.is_some() {
             return;
@@ -97,7 +105,11 @@ impl Studio {
                 self.device_id = Some(key.into());
                 self.set_target(key.into());
             }
-            "state" if self.ready && v["loading"] != true => {
+            "state"
+                if self.ready
+                    && v["loading"] != true
+                    && !self.ignore_stream_state(v["paused"].as_bool().unwrap_or(true)) =>
+            {
                 if let Some(t) = spotify::parse(&v) {
                     self.deck.shuffle = v["shuffle"].as_bool().unwrap_or(false);
                     self.deck.repeat = v["repeat"].as_u64().unwrap_or(0) as usize % 3;
@@ -187,7 +199,7 @@ impl Studio {
         }
     }
     pub(super) fn playing(&mut self, t: Item, paused: bool, progress: u64) {
-        if !self.logged || (!self.deck.online() && self.deck.player.is_some() && paused) {
+        if !self.logged || self.ignore_stream_state(paused) {
             return;
         }
         if let Some((source, started)) = &self.awaiting {

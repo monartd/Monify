@@ -203,6 +203,13 @@ fn device_silence() {
     assert!(matches!(rx.try_recv(), Ok(Action::Pause)));
     assert!(app.deck.player.is_none());
     app.playing(original, true, 830);
+    app.ready = true;
+    app.sdk(
+        serde_json::json!({"type":"state","paused":false,"position":720,
+        "shuffle":true,"repeat":2,"item":{"type":"track","id":"1","name":"Örnek"}}),
+    );
+    assert!(!app.deck.shuffle && app.deck.repeat == 0);
+    assert!(app.monitor.is_none());
     let player = app.deck.player.as_ref().unwrap();
     assert!(app.prefs.eq && !app.deck.paused);
     assert_eq!(app.deck.current, Some(copy));
@@ -978,4 +985,49 @@ fn profile_search_with_saved_session() {
             }
         }
     }
+}
+
+#[test]
+fn changing_an_effect_updates_the_current_output_without_a_song_restart() {
+    use rustify_audio::eq::StereoProcessor;
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        auto: false,
+        ..Default::default()
+    });
+    app.page = Page::Fx;
+    app.deck.current = Some(item(1));
+    app.deck.paused = false;
+    app.deck.progress = 28000;
+    let mut h = Headless::new(1434, 860, 1.).unwrap();
+    step(&mut h, &mut app, &[]);
+    step(&mut h, &mut app, &[Input::Key(Key::Up)]);
+    // Editing a saved preset never starts system monitoring.
+    assert!(app.monitor.is_none());
+    app.prefs.gains.fill(0.);
+    app.monitor = Some(output::Monitor::fixture(app.prefs.config()));
+    let mut processor = StereoProcessor::new(app.monitor.as_ref().unwrap().eq.clone(), 48000);
+    let measure = |processor: &mut StereoProcessor| {
+        let mut frames: Vec<_> = (0..48000)
+            .map(|i| [(i as f32 * std::f32::consts::FRAC_PI_2).sin() * 0.1, 0.])
+            .collect();
+        processor.process(&mut frames);
+        assert!(frames.iter().all(|f| f[1] == 0.));
+        frames[42000..]
+            .iter()
+            .map(|f| f[0].abs())
+            .fold(0., f32::max)
+    };
+    assert!(measure(&mut processor) > 0.099);
+    click(&mut h, &mut app, 750., 575.);
+    assert_eq!(app.prefs.fx, 1);
+    assert!(measure(&mut processor) < 0.001);
+
+    click(&mut h, &mut app, 1215., 155.);
+    assert!(app.monitor.as_ref().unwrap().bypassed);
+    assert!(measure(&mut processor) > 0.099);
+    assert_eq!(app.deck.current, Some(item(1)));
+    assert_eq!(app.deck.progress, 28000);
+    assert!(!app.deck.paused);
+    app.stop_monitor();
 }

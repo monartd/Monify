@@ -7,6 +7,7 @@ mod library;
 mod lyrics;
 mod mac;
 mod model;
+mod output;
 mod playback;
 mod preferences;
 mod preview;
@@ -70,6 +71,7 @@ struct Studio {
     names: HashMap<Source, Item>,
     people: profiles::Directory,
     eq_preview: Option<rustify_audio::Player>,
+    monitor: Option<output::Monitor>,
     query: String,
     focus_search: bool,
     editing_query: bool,
@@ -202,6 +204,7 @@ impl Studio {
             names: HashMap::new(),
             people: profiles::Directory::default(),
             eq_preview: None,
+            monitor: None,
             query: String::new(),
             focus_search: false,
             editing_query: false,
@@ -716,7 +719,7 @@ impl Studio {
                 }
                 Event::Devices(d) => self.devices = d,
                 Event::Remote(v) => {
-                    if self.remote.is_none() {
+                    if self.remote.is_none() || self.ignore_stream_state(v["is_playing"] != true) {
                         continue;
                     }
                     if self.awaiting.is_some() && (v.is_null() || v["is_playing"] != true) {
@@ -872,6 +875,7 @@ impl Studio {
                     self.sidebar_order = None;
                     self.login_started = None;
                     self.eq_preview = None;
+                    self.stop_monitor();
                     if self.logged && self.bus.1.is_some() {
                         mac::stop()
                     }
@@ -1000,6 +1004,7 @@ impl Studio {
                 ));
             }
         }
+        self.monitor_events(ctx);
         self.local_transition(ctx);
         if let Some(p) = &self.deck.player {
             // Checking a stream error takes the decoder locks. Keep the inexpensive
