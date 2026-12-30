@@ -31,6 +31,7 @@ pub struct Item {
     pub duration: u64,
     pub art: String,
     pub album: String,
+    pub(super) motion_hint: crate::ambient::MotionHint,
     pub explicit: bool,
     pub available: bool,
 }
@@ -54,6 +55,7 @@ impl Item {
             duration: info.duration_ms,
             art: String::new(),
             album: info.album,
+            motion_hint: crate::ambient::MotionHint::from_tags(&info.genre, info.bpm),
             explicit: false,
             available: true,
         })
@@ -138,6 +140,9 @@ pub enum Event {
     UserInfo(Item),
     AvatarDone(bool),
     Saved(Source, bool, bool),
+    SaveFailed(Source, bool, String),
+    LibraryAccess(crate::spotify::LibraryAccess),
+    DevicesFailed(String),
     Browser(u64, serde_json::Value),
     PlaybackFailed {
         device: String,

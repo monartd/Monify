@@ -65,6 +65,7 @@ fn item(n: u64) -> Item {
         duration: 156000,
         art: String::new(),
         album: "Albüm".into(),
+        motion_hint: Default::default(),
         explicit: false,
         available: true,
     }
@@ -1005,7 +1006,7 @@ fn changing_an_effect_updates_the_current_output_without_a_song_restart() {
     // Editing a saved preset never starts system monitoring.
     assert!(app.monitor.is_none());
     app.prefs.gains.fill(0.);
-    app.monitor = Some(output::Monitor::fixture(app.prefs.config()));
+    app.toggle_output(output::Monitor::fixture);
     let mut processor = StereoProcessor::new(app.monitor.as_ref().unwrap().eq.clone(), 48000);
     let measure = |processor: &mut StereoProcessor| {
         let mut frames: Vec<_> = (0..48000)
@@ -1018,16 +1019,118 @@ fn changing_an_effect_updates_the_current_output_without_a_song_restart() {
             .map(|f| f[0].abs())
             .fold(0., f32::max)
     };
-    assert!(measure(&mut processor) > 0.099);
+    app.prefs.response = true;
+    for reduce in [false, true] {
+        app.prefs.reduce = reduce;
+        step(&mut h, &mut app, &[]);
+        app.levels.fill(0.);
+        assert!(measure(&mut processor) > 0.099);
+        step(&mut h, &mut app, &[]);
+        assert!(app.levels.iter().any(|v| *v > 0.01));
+    }
     click(&mut h, &mut app, 750., 575.);
     assert_eq!(app.prefs.fx, 1);
     assert!(measure(&mut processor) < 0.001);
 
-    click(&mut h, &mut app, 1215., 155.);
-    assert!(app.monitor.as_ref().unwrap().bypassed);
+    click(&mut h, &mut app, 1215., 115.);
+    assert!(app.monitor.as_ref().is_none_or(output::Monitor::stopping));
     assert!(measure(&mut processor) > 0.099);
     assert_eq!(app.deck.current, Some(item(1)));
     assert_eq!(app.deck.progress, 28000);
     assert!(!app.deck.paused);
     app.stop_monitor();
+}
+
+#[test]
+fn playlist_saves_are_serialized_and_refresh_the_sidebar_on_success_only() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.logged = true;
+    app.session = Some(tx);
+    let mut list = item(1);
+    list.source = Source::Playlist("abc".into());
+    let mut ctx = Context::new();
+    app.heart(&list);
+    app.heart(&list);
+    app.bus
+        .send(Event::Data(Feed::Lists, 1, vec![list.clone()], false));
+    app.events(&mut ctx);
+    assert!(matches!(rx.try_recv(), Ok(Action::Saved(_, Some(true)))));
+    assert!(rx.try_recv().is_err());
+    assert!(!app.favorite(&list));
+    app.bus.send(Event::Saved(list.source.clone(), true, true));
+    app.events(&mut ctx);
+    assert!(app.favorite(&list));
+    assert!(matches!(rx.try_recv(), Ok(Action::Read(Feed::Lists, 0))));
+    app.heart(&list);
+    assert!(matches!(rx.try_recv(), Ok(Action::Saved(_, Some(false)))));
+    app.bus.send(Event::SaveFailed(
+        list.source.clone(),
+        true,
+        "permission".into(),
+    ));
+    app.events(&mut ctx);
+    assert!(app.favorite(&list));
+    assert!(app.pending_saves.is_empty());
+    assert!(app.library_access.needs_renewal(&list.source));
+    assert!(!app.library_access.needs_renewal(&item(1).source));
+    assert!(rx.try_recv().is_err());
+    app.heart(&list);
+    assert!(matches!(rx.try_recv(), Ok(Action::Close)));
+    assert_eq!(app.return_after_consent, Some(list));
+    assert!(app.reauthorize);
+}
+
+#[test]
+fn granting_consent_reopens_the_playlist_without_writing_to_another_account() {
+    let mut app = Studio::new(Prefs::default());
+    let (tx, rx) = mpsc::channel();
+    app.session = Some(tx);
+    let mut list = item(1);
+    list.source = Source::Playlist("abc".into());
+    app.return_after_consent = Some(list.clone());
+    let mut ctx = Context::new();
+    app.bus.send(Event::LibraryAccess(Default::default()));
+    app.bus.send(Event::SignedIn {
+        missing_scope: false,
+    });
+    app.events(&mut ctx);
+    assert_eq!(
+        app.page,
+        Page::Spotify(Feed::Collection(list.source.clone()))
+    );
+    assert_eq!(app.names.get(&list.source), Some(&list));
+    assert!(app.return_after_consent.is_none());
+    let mut checked = false;
+    for action in rx.try_iter() {
+        match action {
+            Action::Read(..) | Action::Profile => (),
+            Action::Saved(key, None) if key == list.source => checked = true,
+            _ => panic!("Unexpected action after renewal"),
+        }
+    }
+    assert!(checked);
+    app.bus
+        .send(Event::Saved(list.source.clone(), false, false));
+    app.events(&mut ctx);
+    app.heart(&list);
+    assert!(matches!(rx.try_recv(), Ok(Action::Saved(key, Some(true))) if key == list.source));
+}
+
+#[test]
+fn device_errors_and_repeated_notices_do_not_stack() {
+    let mut app = Studio::new(Prefs::default());
+    let mut ctx = Context::new();
+    app.bus.send(Event::DevicesFailed("offline".into()));
+    app.events(&mut ctx);
+    assert_eq!(app.device_list_error.as_deref(), Some("offline"));
+    assert!(app.last_notice.is_none());
+    app.bus.send(Event::Devices(vec![]));
+    app.bus.send(Event::Error("retry".into()));
+    app.events(&mut ctx);
+    assert!(app.device_list_error.is_none());
+    let first = app.last_notice.clone();
+    app.bus.send(Event::Error("retry".into()));
+    app.events(&mut ctx);
+    assert_eq!(app.last_notice, first);
 }

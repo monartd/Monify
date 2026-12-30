@@ -879,7 +879,15 @@ impl Studio {
                 self.prefs.favorites.push(p.clone())
             }
             self.modified()
-        } else {
+        } else if self.library_access.needs_renewal(&t.source) {
+            if t.playable() {
+                self.go(Page::Devices);
+            } else {
+                self.return_after_consent = Some(t.clone());
+                self.reauthorize = true;
+                self.action(Action::Close);
+            }
+        } else if self.session.is_some() && self.pending_saves.insert(t.source.clone()) {
             self.action(Action::Saved(t.source.clone(), Some(!on)))
         }
     }

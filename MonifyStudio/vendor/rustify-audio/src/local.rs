@@ -486,6 +486,8 @@ pub struct AudioInfo {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub genre: String,
+    pub bpm: Option<u16>,
     pub duration_ms: u64,
 }
 
@@ -548,10 +550,23 @@ impl AudioInfo {
             }
             all.join(", ")
         };
+        if self.bpm.is_none() {
+            self.bpm = rev.tags().iter().filter(|t| t.std_key == Some(StandardTagKey::Bpm)).find_map(|tag| {
+                let bpm = match &tag.value {
+                    Value::String(value) => value.trim().parse::<f64>().ok()?,
+                    Value::UnsignedInt(value) => *value as f64,
+                    Value::SignedInt(value) => *value as f64,
+                    Value::Float(value) => *value,
+                    _ => return None,
+                };
+                (30.0..=300.0).contains(&bpm).then(|| bpm.round() as u16)
+            });
+        }
         for (field, keys) in [
             (&mut self.title, &[StandardTagKey::TrackTitle][..]),
             (&mut self.artist, &[StandardTagKey::Artist, StandardTagKey::AlbumArtist]),
             (&mut self.album, &[StandardTagKey::Album]),
+            (&mut self.genre, &[StandardTagKey::Genre]),
         ] {
             for &key in keys {
                 if field.is_empty() {
@@ -736,12 +751,23 @@ mod tests {
     }
 
     #[test]
+    fn reads_genre_and_valid_tempo_tags() {
+        let info = |bytes| probe_source(Box::new(Cursor::new(bytes)), "wav").unwrap();
+        let tags = info(tagged(&[(b"TCON", b"House"), (b"TBPM", b"128.0")]));
+        assert_eq!(tags.genre, "House");
+        assert_eq!(tags.bpm, Some(128));
+        for invalid in ["", "NaN", "-1", "10000"] {
+            assert_eq!(info(tagged(&[(b"TBPM", invalid.as_bytes())])).bpm, None);
+        }
+    }
+
+    #[test]
     fn text_tags_are_read_with_the_duration() {
         let info = |bytes| probe_source(Box::new(Cursor::new(bytes)), "wav").unwrap();
         assert_eq!(info(wav()), AudioInfo { duration_ms: 2000, ..Default::default() });
 
         let western = info(tagged(&[(b"TIT2", b"D\xe9j\xe0 vu"), (b"TPE1", b"Beyonc\xe9"), (b"TALB", b" B'Day ")]));
-        assert_eq!(western, AudioInfo { title: "Déjà vu".into(), artist: "Beyoncé".into(), album: "B'Day".into(), duration_ms: 2000 });
+        assert_eq!(western, AudioInfo { title: "Déjà vu".into(), artist: "Beyoncé".into(), album: "B'Day".into(), duration_ms: 2000, ..Default::default() });
 
         // Windows-1251 in a frame that says Latin-1.
         let cyrillic = info(tagged(&[(b"TIT2", b"\xc3\xf0\xf3\xef\xef\xe0 \xea\xf0\xee\xe2\xe8"), (b"TPE2", b"\xca\xe8\xed\xee")]));

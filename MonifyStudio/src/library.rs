@@ -875,7 +875,9 @@ impl Studio {
             pos += 100.;
         }
         let on = self.favorite(parent);
-        let save = rect(pos, y + 89., 121., 34.);
+        let renew = self.library_access.needs_renewal(&parent.source);
+        let busy = self.pending_saves.contains(&parent.source);
+        let save = rect(pos, y + 89., if renew { 155. } else { 121. }, 34.);
         let q = u.hit("save-collection", save, false);
         u.glass(save, 17.);
         u.icon(
@@ -885,18 +887,26 @@ impl Studio {
             if on { s.accent } else { s.text },
         );
         u.text(
-            rect(pos + 36., save.top(), 82., 34.),
-            if on { "Kaydedildi" } else { "Kaydet" },
+            rect(pos + 36., save.top(), save.width() - 39., 34.),
+            if busy {
+                "…"
+            } else if renew {
+                "İzinleri yenile"
+            } else if on {
+                "Kaydedildi"
+            } else {
+                "Kaydet"
+            },
             13.,
             Bold,
             s.text,
         );
-        if q.clicked {
+        if q.clicked && !busy {
             self.heart(parent)
         }
         if u.tool(
             "share",
-            rect(pos + 129., y + 88., 36., 36.),
+            rect(save.right() + 8., y + 88., 36., 36.),
             Icon::Link,
             false,
         ) && let Some(link) = parent.link()
@@ -912,7 +922,11 @@ impl Studio {
             .join("  ·  ");
         u.text(
             rect(b.left(), y + 134., b.width(), 23.),
-            &names,
+            if renew {
+                "Kitaplığını değiştirmek için Spotify iznini yenile."
+            } else {
+                &names
+            },
             12.5,
             Regular,
             s.muted,
@@ -1089,6 +1103,7 @@ mod tests {
             duration: 130000,
             art: String::new(),
             album: String::new(),
+            motion_hint: Default::default(),
             explicit: false,
             available: true,
         }

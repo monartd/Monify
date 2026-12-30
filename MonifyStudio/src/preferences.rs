@@ -284,14 +284,24 @@ impl Studio {
             );
             y += 38.
         }
-        if self.missing_scope || self.player_error.is_some() {
-            if link(u, b, y, "Spotify oynatma izinleri", "İzinleri yenile") {
+        if self.logged {
+            if link(u, b, y, "Spotify izinleri", "İzinleri yenile") {
                 self.reauthorize = true;
                 self.action(Action::Close)
             }
             y += 55.;
         }
         y = section(u, b, y + 17., "Spotify Connect");
+        if let Some(err) = &self.device_list_error {
+            u.text(
+                rect(b.left() + 12., y, b.width() - 24., 34.),
+                err,
+                13.,
+                Regular,
+                s.muted,
+            );
+            y += 38.;
+        }
         let others = self.devices.clone();
         let mut any = false;
         for d in others {
@@ -318,7 +328,7 @@ impl Studio {
             }
             y += 56.;
         }
-        if !any {
+        if !any && self.device_list_error.is_none() {
             u.text(
                 rect(b.left(), y, b.width(), 34.),
                 "Başka bir kullanılabilir cihaz bulunamadı.",
@@ -816,6 +826,7 @@ impl Studio {
             self.sizes.clear();
             self.cache_bytes = 0;
             self.colors.clear();
+            self.patches.clear();
             u.c.request_repaint()
         }
         y += 56.;

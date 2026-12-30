@@ -1,5 +1,5 @@
 //! Session-only monitoring of the default Mac stereo output. No streaming
-//! player integration. Only the explicit consent action can start a session.
+//! player integration. Only a click on the EQ power button can start a session.
 use rustify_audio::eq::{EqConfig, EqShared, StereoProcessor};
 use std::{
     ffi::c_void,
@@ -125,7 +125,6 @@ pub(super) struct Monitor {
     stop: Sender<()>,
     worker: JoinHandle<Result<(), &'static str>>,
     stopping: bool,
-    pub bypassed: bool,
 }
 
 impl Monitor {
@@ -161,13 +160,15 @@ impl Monitor {
             stop,
             worker,
             stopping: false,
-            bypassed: false,
         }
     }
 
-    pub fn apply(&mut self, mut config: EqConfig, bypass: bool) {
-        self.bypassed = bypass;
-        config.enabled = !bypass;
+    pub fn stopping(&self) -> bool {
+        self.stopping
+    }
+
+    pub fn apply(&self, mut config: EqConfig) {
+        config.enabled = !self.stopping;
         self.eq.configure(config);
     }
 
@@ -177,8 +178,6 @@ impl Monitor {
             "Kapatılıyor…"
         } else if bits & SIGNAL == 0 {
             "Ses bekleniyor…"
-        } else if self.bypassed {
-            "Orijinal ses"
         } else if bits & CHANGED != 0 {
             "Ses işleniyor"
         } else {
@@ -189,6 +188,7 @@ impl Monitor {
     pub fn stop(&mut self) {
         if !self.stopping {
             self.stopping = true;
+            self.eq.configure(EqConfig::default());
             let _ = self.stop.send(());
         }
     }

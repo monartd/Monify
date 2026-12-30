@@ -460,7 +460,12 @@ impl Canvas<'_> {
 }
 
 // A small fixed texture avoids evaluating the soft pools of light on every frame.
-pub fn backdrop(ctx: &mut Context, skin: Skin, login: bool) -> ImageId {
+pub fn backdrop(
+    ctx: &mut Context,
+    skin: Skin,
+    login: bool,
+    patches: Option<&crate::ambient::Patches>,
+) -> ImageId {
     const W: usize = 256;
     const H: usize = 160;
     // Geometry is constant across albums. Generate it once, then only tint
@@ -494,8 +499,13 @@ pub fn backdrop(ctx: &mut Context, skin: Skin, login: bool) -> ImageId {
             }
         }
     } else {
-        for &t in MASK.iter() {
-            let c = skin.top.lerp(skin.bottom, t);
+        for (i, &t) in MASK.iter().enumerate() {
+            let mut c = skin.top.lerp(skin.bottom, t);
+            if let Some(cover) = patches {
+                let x = (i % W) as f32 / (W - 1) as f32;
+                let y = (i / W) as f32 / (H - 1) as f32;
+                c = c.lerp(cover.tint(x, y), 0.48 - 0.22 * t);
+            }
             px.extend(c.to_array().map(|v| (v * 255.).round() as u8));
         }
     }

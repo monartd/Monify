@@ -42,6 +42,7 @@ fn source(n: usize) -> Item {
         } else {
             title[k].into()
         },
+        motion_hint: Default::default(),
         explicit: k == 2,
         available: true,
     }
@@ -94,6 +95,8 @@ fn fixtures(app: &mut Studio, ctx: &mut Context) {
             card(n)
         };
         app.colors.insert(key.clone(), style::colors(&rgba));
+        app.patches
+            .insert(key.clone(), ambient::Patches::sample(&rgba));
         let id = ctx.add_image(rgba.width(), rgba.height(), rgba.into_raw());
         app.covers.insert(key.clone(), Some(id));
     };

@@ -1,3 +1,4 @@
+mod ambient;
 mod browser;
 mod equalizer;
 mod friends;
@@ -55,7 +56,7 @@ struct Results {
     busy: bool,
     error: String,
 }
-type Background = ((usize, Option<(u32, u32)>), bool, ImageId);
+type Background = ((usize, Option<(u32, u32)>, Option<ImageId>), bool, ImageId);
 struct Studio {
     prefs: Prefs,
     deck: Deck,
@@ -90,6 +91,11 @@ struct Studio {
     reauthorize: bool,
     missing_scope: bool,
     devices: Vec<Device>,
+    device_list_error: Option<String>,
+    library_access: spotify::LibraryAccess,
+    pending_saves: HashSet<Source>,
+    return_after_consent: Option<Item>,
+    last_notice: Option<(String, Instant)>,
     next_sync: Option<Instant>,
     starting: Option<Instant>,
     player_error: Option<String>,
@@ -101,7 +107,9 @@ struct Studio {
     sort: usize,
     home_tab: usize,
     background: Option<Background>,
-    fading: Option<(ImageId, f64)>,
+    fading: Option<(ImageId, f64, Rect)>,
+    patches: HashMap<Source, ambient::Patches>,
+    motion: ambient::Motion,
     cache_bytes: usize,
     checked_audio: Option<Instant>,
     colors: HashMap<Source, (u32, u32)>,
@@ -222,6 +230,11 @@ impl Studio {
             reauthorize: false,
             missing_scope: false,
             devices: vec![],
+            device_list_error: None,
+            library_access: Default::default(),
+            pending_saves: HashSet::new(),
+            return_after_consent: None,
+            last_notice: None,
             next_sync: None,
             starting: None,
             player_error: None,
@@ -234,6 +247,8 @@ impl Studio {
             home_tab: 0,
             background: None,
             fading: None,
+            patches: Default::default(),
+            motion: Default::default(),
             cache_bytes: 0,
             checked_audio: None,
             colors: Default::default(),
@@ -363,7 +378,8 @@ impl Studio {
             self.action(Action::Devices)
         }
         if let Page::Spotify(Feed::Collection(source)) = &p
-            && !matches!(source, Source::User(_))
+            && !matches!(source, Source::User(_) | Source::Chapter(_))
+            && !self.pending_saves.contains(source)
             && self.logged
             && !self.saved.contains_key(source)
         {
@@ -717,7 +733,11 @@ impl Studio {
                         self.failed_start(&error);
                     }
                 }
-                Event::Devices(d) => self.devices = d,
+                Event::Devices(d) => {
+                    self.device_list_error = None;
+                    self.devices = d;
+                }
+                Event::DevicesFailed(e) => self.device_list_error = Some(e),
                 Event::Remote(v) => {
                     if self.remote.is_none() || self.ignore_stream_state(v["is_playing"] != true) {
                         continue;
@@ -741,13 +761,34 @@ impl Studio {
                         self.deck.stop()
                     }
                 }
+                Event::LibraryAccess(scopes) => self.library_access = scopes,
+                Event::SaveFailed(s, scope, err) => {
+                    self.pending_saves.remove(&s);
+                    if scope {
+                        self.library_access.denied(&s);
+                    }
+                    self.notice = Some(err);
+                }
                 Event::Saved(s, on, changed) => {
+                    if changed {
+                        self.pending_saves.remove(&s);
+                    } else if self.pending_saves.contains(&s) {
+                        continue;
+                    }
                     self.saved.insert(s.clone(), on);
                     if changed {
                         if matches!(s, Source::Track(_)) {
                             self.feed(Feed::Likes, false)
                         }
                         if matches!(s, Source::Playlist(_)) {
+                            self.notice = Some(
+                                if on {
+                                    "Çalma listesi kitaplığına eklendi."
+                                } else {
+                                    "Çalma listesi kitaplığından kaldırıldı."
+                                }
+                                .into(),
+                            );
                             self.feed(Feed::Lists, false)
                         }
                     }
@@ -799,9 +840,11 @@ impl Studio {
                             self.select(t, &[]);
                         }
                     }
-                    if f == Feed::Likes {
+                    if matches!(f, Feed::Likes | Feed::Lists) {
                         for t in &items {
-                            self.saved.insert(t.source.clone(), true);
+                            if !self.pending_saves.contains(&t.source) {
+                                self.saved.insert(t.source.clone(), true);
+                            }
                         }
                     }
                     if let Feed::Collection(key) = &f
@@ -866,7 +909,13 @@ impl Studio {
                     self.feed(Feed::Top, false);
                     self.feed(Feed::Lists, false);
                     self.feed(Feed::New, false);
-                    if let Page::Spotify(f) = self.page.clone() {
+                    if let Some(parent) = self.return_after_consent.take() {
+                        // Restore the collection. Never perform a pending write
+                        // automatically after a possible account switch.
+                        let source = parent.source.clone();
+                        self.names.insert(source.clone(), parent);
+                        self.enter(Page::Spotify(Feed::Collection(source)));
+                    } else if let Page::Spotify(f) = self.page.clone() {
                         self.feed(f, false)
                     }
                 }
@@ -891,6 +940,12 @@ impl Studio {
                     self.pending_play = None;
                     self.player_error = None;
                     self.saved.clear();
+                    self.pending_saves.clear();
+                    self.library_access = Default::default();
+                    self.device_list_error = None;
+                    if !self.reauthorize {
+                        self.return_after_consent = None;
+                    }
                     self.profile = None;
                     self.home_tab = 0;
                     self.logged = false;
@@ -904,6 +959,7 @@ impl Studio {
                     self.future.clear();
                     self.history.clear();
                     self.colors.retain(|s, _| matches!(s, Source::File(_)));
+                    self.patches.retain(|s, _| matches!(s, Source::File(_)));
                     self.sizes.retain(|s, _| matches!(s, Source::File(_)));
                     self.cache_bytes = self.sizes.values().sum();
                     self.covers.retain(|s, v| {
@@ -936,6 +992,8 @@ impl Studio {
                     }
                     if let Some(CoverData { image: i, colors }) = img {
                         self.colors.insert(key.clone(), colors);
+                        self.patches
+                            .insert(key.clone(), ambient::Patches::sample(&i));
                         self.cache_bytes += i.len();
                         self.cache_bytes -= self.sizes.insert(key.clone(), i.len()).unwrap_or(0);
                         while self.cache_bytes > (128usize << self.prefs.cache) * 1024 * 1024
@@ -956,6 +1014,7 @@ impl Studio {
                             let Some(k) = remove else { break };
                             self.cache_bytes -= self.sizes.remove(&k).unwrap_or(0);
                             self.colors.remove(&k);
+                            self.patches.remove(&k);
                             if let Some(Some(id)) = self.covers.remove(&k) {
                                 ctx.remove_image(id)
                             }
@@ -995,13 +1054,11 @@ impl Studio {
                 self.eq_preview = None;
             } else {
                 p.set_volume(self.prefs.volume());
-                ctx.request_repaint_after(Duration::from_millis(
-                    if self.prefs.response || self.prefs.reduce {
-                        100
-                    } else {
-                        33
-                    },
-                ));
+                ctx.request_repaint_after(Duration::from_millis(if self.prefs.reduce {
+                    125
+                } else {
+                    33
+                }));
             }
         }
         self.monitor_events(ctx);
@@ -1037,12 +1094,10 @@ impl Studio {
         if !self.deck.paused && (!self.deck.online() || self.deck.remote_clock) {
             ctx.request_repaint_after(Duration::from_millis(
                 if self.page == Page::Fx
-                    && !self.prefs.reduce
-                    && !self.prefs.response
-                    && self.scroll.offset() < 315.
+                    && self.scroll.offset() < 360.
                     && self.deck.player.is_some()
                 {
-                    33
+                    if self.prefs.reduce { 125 } else { 33 }
                 } else {
                     250
                 },
@@ -1067,7 +1122,13 @@ impl Studio {
                 ctx.request_repaint_after(Duration::from_millis(400))
             }
         }
-        if let Some(s) = self.notice.take() {
+        if let Some(s) = self.notice.take()
+            && self
+                .last_notice
+                .as_ref()
+                .is_none_or(|(text, when)| text != &s || when.elapsed() >= Duration::from_secs(4))
+        {
+            self.last_notice = Some((s.clone(), Instant::now()));
             ctx.toast(None, s)
         }
     }
@@ -1157,7 +1218,9 @@ impl App for Studio {
             skin.top = Color::hex(top);
             skin.bottom = Color::hex(bottom);
         }
-        let key = (self.prefs.palette, art);
+        let song = self.deck.current.as_ref().filter(|_| self.prefs.ambient);
+        let cover = song.and_then(|t| self.covers.get(&t.source).copied().flatten());
+        let key = (self.prefs.palette, art, cover);
         ctx.theme.dark = true;
         ctx.theme.reduce_motion = self.prefs.reduce;
         ctx.theme.accent = skin.accent;
@@ -1170,25 +1233,37 @@ impl App for Studio {
             .background
             .is_none_or(|(palette, gate, _)| palette != key || gate != login);
         if solid || changed {
-            if let Some((image, _)) = self.fading.take() {
+            if let Some((image, _, _)) = self.fading.take() {
                 ctx.remove_image(image);
             }
             if let Some((_, was_login, old)) = self.background.take() {
                 if !solid && !login && !was_login && !self.prefs.reduce {
-                    self.fading = Some((old, ctx.time));
+                    self.fading = Some((old, ctx.time, self.motion.last()));
                 } else {
                     ctx.remove_image(old);
                 }
             }
             if !solid {
-                self.background = Some((key, login, style::backdrop(ctx, skin, login)));
+                let patches = song.and_then(|t| self.patches.get(&t.source));
+                self.background = Some((key, login, style::backdrop(ctx, skin, login, patches)));
             }
         }
-        let uv = rect(0., 0., 1., 1.);
+        let eq = if self.deck.player.is_some() {
+            Some(self.deck.eq.as_ref())
+        } else {
+            self.monitor.as_ref().map(|m| m.eq.as_ref())
+        };
+        let uv = self.motion.frame(
+            ctx,
+            song.filter(|_| !login && !solid),
+            skin.top,
+            !self.deck.paused,
+            eq,
+        );
         if let Some((_, _, image)) = self.background {
             ctx.background().image(full, 0., image, uv, Color::WHITE);
         }
-        if let Some((old, start)) = self.fading {
+        if let Some((old, start, old_uv)) = self.fading {
             let t = ((ctx.time - start) / 0.32).clamp(0., 1.) as f32;
             if t >= 1. || self.prefs.reduce {
                 self.fading = None;
@@ -1196,7 +1271,7 @@ impl App for Studio {
             } else {
                 let alpha = 1. - t * t * (3. - 2. * t);
                 ctx.background()
-                    .image(full, 0., old, uv, Color::white(alpha));
+                    .image(full, 0., old, old_uv, Color::white(alpha));
                 ctx.request_repaint();
             }
         }

@@ -23,7 +23,7 @@ pub const REDIRECT: &str = "http://127.0.0.1:43851/callback";
 const ORIGIN: &str = "http://127.0.0.1:43851";
 const API: &str = "https://api.spotify.com/v1";
 const SEARCH_LIMIT: usize = 1000;
-const SCOPES: &str = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state user-library-read user-library-modify user-top-read playlist-read-private playlist-read-collaborative user-read-recently-played";
+const SCOPES: &str = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state user-library-read user-library-modify user-top-read playlist-read-private playlist-read-collaborative playlist-modify-public user-follow-read user-follow-modify user-read-recently-played";
 pub(crate) fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
@@ -205,6 +205,16 @@ pub fn parse(v: &Value) -> Option<Item> {
         } else {
             text(&item["album"]["name"])
         },
+        motion_hint: item["genres"]
+            .as_array()
+            .or_else(|| item["album"]["genres"].as_array())
+            .and_then(|genres| {
+                genres
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find_map(crate::ambient::MotionHint::genre)
+            })
+            .unwrap_or_default(),
         explicit: item["explicit"].as_bool().unwrap_or(false),
         available: item["is_playable"] != false && !item["restrictions"]["reason"].is_string(),
     })
@@ -355,7 +365,46 @@ fn forget() -> Result<(), String> {
         Err(_) => Err("Oturum Anahtar Zinciri’nden silinemedi.".into()),
     }
 }
+// Tokens restored from older releases can play normally even when a
+// particular library operation needs fresh consent. Omitted scopes are unknown.
+#[derive(Clone, Copy, Default)]
+pub struct LibraryAccess {
+    playlist_denied: bool,
+    follow_denied: bool,
+    library_denied: bool,
+}
+impl LibraryAccess {
+    fn from_scope(scope: Option<&str>) -> Self {
+        let missing = |needed| scope.is_some_and(|s| !s.split_whitespace().any(|v| v == needed));
+        Self {
+            playlist_denied: missing("playlist-modify-public"),
+            follow_denied: missing("user-follow-modify"),
+            library_denied: missing("user-library-modify"),
+        }
+    }
+    pub fn needs_renewal(&self, source: &Source) -> bool {
+        match source {
+            Source::Playlist(_) => self.playlist_denied,
+            Source::Artist(_) | Source::User(_) => self.follow_denied,
+            Source::Track(_)
+            | Source::Album(_)
+            | Source::Show(_)
+            | Source::Episode(_)
+            | Source::Book(_) => self.library_denied,
+            _ => false,
+        }
+    }
+    pub fn denied(&mut self, source: &Source) {
+        match source {
+            Source::Playlist(_) => self.playlist_denied = true,
+            Source::Artist(_) | Source::User(_) => self.follow_denied = true,
+            _ => self.library_denied = true,
+        }
+    }
+}
+
 struct Token {
+    library: LibraryAccess,
     access: String,
     refresh: String,
     expiry: Instant,
@@ -376,6 +425,7 @@ fn decoded(v: &Value, prior: &str) -> Result<Token, String> {
         .to_owned();
     let ttl = v["expires_in"].as_u64().unwrap_or(3600).clamp(60, 86400) - 45;
     Ok(Token {
+        library: LibraryAccess::from_scope(v["scope"].as_str()),
         access,
         refresh,
         expiry: Instant::now() + Duration::from_secs(ttl),
@@ -436,14 +486,21 @@ fn refresh(c: &Client, prior: &str, b: &Bus) -> Result<Token, String> {
 fn http_error(code: u16) -> String {
     match code {
         401 => EXPIRED.into(),
-        403 => "Spotify erişim vermedi. Hesap, bölge veya içerik iznini kontrol et.".into(),
+        403 => "Spotify bu işlem için erişim vermedi.".into(),
         404 => "Spotify bu içeriğe veya cihaza ulaşamadı.".into(),
         429 => "Spotify istek sınırına ulaştı. Biraz sonra tekrar dene.".into(),
         n => format!("Spotify isteği tamamlanamadı ({n})."),
     }
 }
+const SCOPE_ERROR: &str = "Spotify izni eksik. İzinleri yenile.";
+const BAD_DATA: &str = "Spotify beklenen veriyi döndürmedi. Tekrar dene.";
+
 fn request(r: reqwest::blocking::RequestBuilder, auth: &str) -> Result<Value, String> {
-    let (client, req) = r.bearer_auth(auth).build_split();
+    let (client, req) = r
+        .bearer_auth(auth)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .build_split();
     let mut req = req.map_err(|_| NETWORK)?;
     if matches!(
         *req.method(),
@@ -455,18 +512,70 @@ fn request(r: reqwest::blocking::RequestBuilder, auth: &str) -> Result<Value, St
             reqwest::header::HeaderValue::from_static("0"),
         );
     }
+    // Only reads consume JSON. Successful playback and library commands
+    // acknowledge via status alone, including 200 OK with plain text.
+    let read = req.method() == reqwest::Method::GET;
     let response = client.execute(req).map_err(|_| NETWORK)?;
-    if !response.status().is_success() {
-        return Err(http_error(response.status().as_u16()));
+    let status = response.status();
+    if !status.is_success() {
+        if status.as_u16() == 403 {
+            let challenge = response
+                .headers()
+                .get(reqwest::header::WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|s| s.contains("insufficient_scope"));
+            let message = response
+                .json::<Value>()
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(str::to_ascii_lowercase));
+            if challenge
+                || message.is_some_and(|msg| msg.contains("insufficient") && msg.contains("scope"))
+            {
+                return Err(SCOPE_ERROR.into());
+            }
+        }
+        return Err(http_error(status.as_u16()));
     }
-    if response.status().as_u16() == 204 || response.content_length() == Some(0) {
+    if response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"))
+    {
+        return Err("Spotify yerine bir web sayfası döndü. Ağ bağlantını kontrol et.".into());
+    }
+    if !read || matches!(status.as_u16(), 204 | 205) {
         return Ok(Value::Null);
     }
     let bytes = response.bytes().map_err(|_| NETWORK)?;
-    if bytes.is_empty() {
-        return Ok(Value::Null);
+    let data = bytes
+        .strip_prefix(&[0xef, 0xbb, 0xbf])
+        .unwrap_or(&bytes)
+        .trim_ascii();
+    if data.is_empty() {
+        return Err(BAD_DATA.into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "Spotify yanıtı okunamadı.".into())
+    serde_json::from_slice(data).map_err(|_| BAD_DATA.into())
+}
+
+fn saved_request(
+    c: &Client,
+    base: &str,
+    auth: &str,
+    source: &Source,
+    change: Option<bool>,
+) -> Result<bool, String> {
+    let uri = source.uri().ok_or("Spotify bağlantısı eksik.")?;
+    let url = format!("{base}/me/library");
+    let req = match change {
+        Some(true) => c.put(url),
+        Some(false) => c.delete(url),
+        None => c.get(format!("{url}/contains")),
+    };
+    let data = request(req.query(&[("uris", uri)]), auth)?;
+    change
+        .or_else(|| data[0].as_bool())
+        .ok_or_else(|| "Kitaplık durumu okunamadı.".into())
 }
 pub fn user(key: &str, name: &str) -> Option<Item> {
     if !user_id(key) {
@@ -479,6 +588,7 @@ pub fn user(key: &str, name: &str) -> Option<Item> {
         duration: 0,
         art: String::new(),
         album: String::new(),
+        motion_hint: Default::default(),
         explicit: false,
         available: true,
     })
@@ -614,6 +724,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
                 detail: "Spotify".into(),
                 duration: 0,
                 album: text(&v["id"]),
+                motion_hint: Default::default(),
                 explicit: false,
                 available: true,
             }));
@@ -633,17 +744,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
             return Ok(());
         }
         Action::Saved(source, change) => {
-            let uri = source.uri().ok_or("Spotify bağlantısı eksik.")?;
-            let url = format!("{API}/me/library");
-            let req = match change {
-                Some(true) => c.put(url),
-                Some(false) => c.delete(url),
-                None => c.get(format!("{url}/contains")),
-            };
-            let v = request(req.query(&[("uris", uri)]), auth)?;
-            let value = change
-                .or_else(|| v[0].as_bool())
-                .ok_or("Kitaplık durumu okunamadı.")?;
+            let value = saved_request(c, API, auth, source, *change)?;
             b.send(Event::Saved(source.clone(), value, change.is_some()));
             return Ok(());
         }
@@ -864,6 +965,7 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
         remember(&t, "", b);
         t
     };
+    b.send(Event::LibraryAccess(token.library));
     b.send(Event::SignedIn {
         missing_scope: token.missing_scope,
     });
@@ -917,7 +1019,19 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
                     },
                     error: e,
                 }),
-                Action::State | Action::Profile | Action::UserImage(_) => (),
+                // A read-only heart lookup must not raise a global alert on
+                // navigation or track changes. Explicit saves always report errors.
+                Action::Saved(_, None) | Action::State | Action::Profile | Action::UserImage(_) => {
+                }
+                Action::Saved(source, Some(_)) => {
+                    let error = if matches!(source, Source::Playlist(_)) && e == http_error(403) {
+                        "Spotify liste değişikliğini reddetti. Oynatma cihazı ekranından izinleri yenileyebilirsin.".into()
+                    } else {
+                        e
+                    };
+                    b.send(Event::SaveFailed(source, error == SCOPE_ERROR, error));
+                }
+                Action::Devices => b.send(Event::DevicesFailed(e)),
                 _ => b.send(Event::Error(e)),
             }
         }
@@ -1107,6 +1221,9 @@ mod tests {
             "user-read-email",
             "user-read-private",
             "user-modify-playback-state",
+            "playlist-modify-public",
+            "user-follow-read",
+            "user-follow-modify",
         ] {
             assert!(scopes.split_whitespace().any(|s| s == name));
         }
@@ -1188,6 +1305,74 @@ mod tests {
 #[cfg(test)]
 mod wire_tests {
     use super::*;
+    #[test]
+    fn library_grants_are_separate_from_playback_access() {
+        let source = Source::Playlist("p".into());
+        let scope = SCOPES.replace("playlist-modify-public", "");
+        let old = decoded(&json!({"access_token":"ok","scope":scope}), "old").unwrap();
+        assert!(!old.missing_scope);
+        assert!(old.library.needs_renewal(&source));
+        assert!(!old.library.needs_renewal(&Source::Track("t".into())));
+        let current = LibraryAccess::from_scope(Some(SCOPES));
+        assert!(!current.needs_renewal(&source));
+        assert!(!current.needs_renewal(&Source::Artist("a".into())));
+        assert!(!LibraryAccess::from_scope(None).needs_renewal(&source));
+    }
+
+    #[test]
+    fn playlist_commands_accept_success_bodies_and_enforce_get_json() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr());
+        let worker = thread::spawn(move || {
+            for (verb, status, body) in [
+                ("GET", 200, "\u{feff} [false] "),
+                ("PUT", 200, "OK"),
+                ("GET", 200, "[true]"),
+                ("DELETE", 200, "  "),
+                ("GET", 200, "bad data"),
+                (
+                    "PUT",
+                    403,
+                    r#"{"error":{"status":403,"message":"Insufficient client scope"}}"#,
+                ),
+                ("PUT", 403, "{}"),
+                ("PUT", 429, ""),
+            ] {
+                let r = server
+                    .recv_timeout(Duration::from_secs(4))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(r.method().as_str(), verb);
+                let path = if verb == "GET" {
+                    "/me/library/contains"
+                } else {
+                    "/me/library"
+                };
+                let parsed = Url::parse(&format!("http://localhost{}", r.url())).unwrap();
+                assert_eq!(parsed.path(), path);
+                assert_eq!(parsed.query_pairs().count(), 1);
+                assert_eq!(
+                    parsed.query_pairs().next().unwrap().1,
+                    "spotify:playlist:Test123"
+                );
+                r.respond(Response::from_string(body).with_status_code(status))
+                    .unwrap();
+            }
+        });
+        let c = Client::builder().no_proxy().build().unwrap();
+        let source = Source::Playlist("Test123".into());
+        let call = |flag| saved_request(&c, &url, "fixture", &source, flag);
+        assert_eq!(call(None), Ok(false));
+        assert_eq!(call(Some(true)), Ok(true));
+        assert_eq!(call(None), Ok(true));
+        assert_eq!(call(Some(false)), Ok(false));
+        assert_eq!(call(None).unwrap_err(), BAD_DATA);
+        assert_eq!(call(Some(true)).unwrap_err(), SCOPE_ERROR);
+        assert_eq!(call(Some(true)).unwrap_err(), http_error(403));
+        assert_eq!(call(Some(true)).unwrap_err(), http_error(429));
+        worker.join().unwrap()
+    }
+
     #[test]
     fn mutations_have_correct_lengths() {
         let s = Server::http("127.0.0.1:0").unwrap();

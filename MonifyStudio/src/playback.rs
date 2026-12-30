@@ -198,7 +198,7 @@ impl Studio {
             _ => (),
         }
     }
-    pub(super) fn playing(&mut self, t: Item, paused: bool, progress: u64) {
+    pub(super) fn playing(&mut self, mut t: Item, paused: bool, progress: u64) {
         if !self.logged || self.ignore_stream_state(paused) {
             return;
         }
@@ -218,6 +218,18 @@ impl Studio {
             self.pending_play = None;
         }
         if let Some(i) = self.deck.queue.iter().position(|x| x.source == t.source) {
+            // Some player events only include an ID. Keep the catalog metadata
+            // used for the backdrop when it is missing in the player event.
+            let queued = &self.deck.queue[i];
+            if t.art.is_empty() {
+                t.art.clone_from(&queued.art);
+            }
+            if t.album.is_empty() {
+                t.album.clone_from(&queued.album);
+            }
+            if t.motion_hint == crate::ambient::MotionHint::Unknown {
+                t.motion_hint = queued.motion_hint;
+            }
             self.deck.pos = i
         }
         if !self.saved.contains_key(&t.source)

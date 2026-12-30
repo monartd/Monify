@@ -45,43 +45,23 @@ impl Studio {
                 self.notice = Some(lang::tr(reason).into());
             }
         } else {
-            let animate = self.page == Page::Fx && !self.prefs.reduce && !self.prefs.response;
-            ctx.request_repaint_after(Duration::from_millis(if animate { 33 } else { 180 }));
+            ctx.request_repaint_after(Duration::from_millis(
+                if self.page == Page::Fx && self.scroll.offset() < 360. {
+                    if self.prefs.reduce { 125 } else { 33 }
+                } else {
+                    180
+                },
+            ));
         }
     }
 
-    fn confirm_monitor(&mut self) {
-        // Never infer permission from a saved preset, a track change or an
-        // already granted macOS permission. Confirm every listening session.
-        if self.monitor.is_some()
-            || self.remote.is_some()
-            || self.deck.player.is_some()
-            || self.eq_preview.is_some()
-        {
-            return;
-        }
-        let (title, body, yes, no) = if self.prefs.lang == 0 {
-            (
-                "Mac çıkışında ekolayzır açılsın mı?",
-                "Bu oturumda varsayılan stereo çıkıştaki diğer uygulamaların sesleri de işlenir. macOS sistem sesi izni ister. Mikrofon kullanılmaz, ses kaydedilmez veya gönderilmez. Korumalı yayınlar ses vermeyebilir. Kapatmak için Ekolayzır ekranında Durdur’a bas.",
-                "Etkinleştir",
-                "İptal",
-            )
-        } else {
-            (
-                "Enable the Mac output equalizer?",
-                "This session also affects other apps on the default stereo output. macOS requires system audio permission. No microphone, recording or upload. Protected playback may be silent. Choose Stop in Equalizer to end the session.",
-                "Enable",
-                "Cancel",
-            )
-        };
-        let answer = rfd::MessageDialog::new()
-            .set_title(title)
-            .set_description(body)
-            .set_buttons(rfd::MessageButtons::OkCancelCustom(yes.into(), no.into()))
-            .show();
-        if answer == rfd::MessageDialogResult::Custom(yes.into()) {
-            self.monitor = Some(output::Monitor::start(self.prefs.config()));
+    // Monitoring is session-only. Neither loading saved preferences nor
+    // switching sources may start a tap. macOS handles its own permission.
+    pub(super) fn toggle_output(&mut self, start: fn(EqConfig) -> output::Monitor) {
+        if self.monitor.is_some() {
+            self.stop_monitor();
+        } else if self.remote.is_none() && self.deck.player.is_none() && self.eq_preview.is_none() {
+            self.monitor = Some(start(self.prefs.config()));
         }
     }
 
@@ -244,24 +224,22 @@ impl Studio {
         }
         let power = rect(x + w - 96., y + 4., 96., 36.);
         let monitoring = self.monitor.is_some();
-        if monitoring {
-            if u.button(power, "Durdur", true) {
-                self.stop_monitor();
+        let local = self.deck.player.is_some() || preview;
+        let external = !local && self.remote.is_some() && !monitoring;
+        let active = self
+            .monitor
+            .as_ref()
+            .map_or(local && self.prefs.eq, |m| !m.stopping());
+        if external {
+            u.middle(power, "Devre dışı", 13., s.muted);
+        } else if u.button(power, if active { "Etkin" } else { "Devre dışı" }, active) {
+            if local && !monitoring {
+                self.prefs.eq = !self.prefs.eq;
+                changed = true;
+            } else {
+                self.toggle_output(output::Monitor::start);
             }
-        } else if self.deck.player.is_none() && !preview && self.remote.is_none() {
-            if u.button(power, "Mac çıkışı", true) {
-                self.confirm_monitor();
-                u.c.request_repaint();
-            }
-        } else if online {
-            u.middle(power, "Pasif", 14., s.muted);
-        } else if u.button(
-            power,
-            if self.prefs.eq { "Açık" } else { "Kapalı" },
-            self.prefs.eq,
-        ) {
-            self.prefs.eq = !self.prefs.eq;
-            changed = true
+            u.c.request_repaint();
         }
         let idle = self.deck.player.is_none() && !online;
         let track = online
@@ -270,24 +248,16 @@ impl Studio {
                 .current
                 .as_ref()
                 .is_some_and(|t| matches!(t.source, Source::Track(_)));
-        let route;
         let status = if let Some(monitor) = &self.monitor {
-            route = format!(
-                "{}  ·  {}",
-                lang::tr("Mac çıkışı"),
-                lang::tr(monitor.status())
-            );
-            &route
+            lang::tr(monitor.status())
         } else if preview {
-            "Test sesi · 6 sn"
+            lang::tr("Test sesi · 6 sn")
         } else if self.pending_copy.is_some() {
-            "Duraklatma bekleniyor…"
-        } else if online && self.remote.is_some() {
-            "Uzak cihaz · EQ uygulanamaz"
-        } else if online {
-            "EQ için Mac çıkışını aç"
-        } else if idle {
-            "Yerel dosya seç"
+            lang::tr("Duraklatma bekleniyor…")
+        } else if external {
+            lang::tr("Uzak cihaz · EQ uygulanamaz")
+        } else if !local {
+            lang::tr("Açıldığında diğer uygulamaların sesi de etkilenir.")
         } else {
             self.deck
                 .current
@@ -295,45 +265,27 @@ impl Studio {
                 .map_or("Yerel dosya", |file| file.title.as_str())
         };
         let extra = (idle || track) && !monitoring;
-        let narrow = w < 530. && extra;
+        let narrow = w < 604. && extra;
         let actions_y = y + if narrow { 79. } else { 44. };
-        u.raw_text(
-            rect(
-                x,
-                y + 44.,
-                w - if narrow {
-                    0.
-                } else if extra {
-                    278.
-                } else {
-                    134.
-                },
-                32.,
-            ),
-            if extra || online || monitoring {
-                lang::tr(status)
-            } else {
-                status
-            },
-            13.,
-            Regular,
-            s.muted,
-        );
-        let action = rect(x + w - 272., actions_y, 142., 32.);
-        if let Some(monitor) = &mut self.monitor {
-            if u.button(
-                rect(x + w - 132., actions_y, 132., 32.),
-                if monitor.bypassed {
-                    "EQ uygula"
-                } else {
-                    "Orijinali dinle"
-                },
-                monitor.bypassed,
-            ) {
-                monitor.apply(self.prefs.config(), !monitor.bypassed);
-                u.c.request_repaint();
-            }
+        let controls = if monitoring || narrow {
+            0.
+        } else if extra {
+            278.
         } else {
+            134.
+        };
+        if monitoring {
+            let message = format!("{}   ·   {}", status, lang::tr("Tüm uygulamalar"));
+            u.raw_text(rect(x, y + 44., w, 32.), &message, 13., Regular, s.accent);
+        } else {
+            u.raw_text(
+                rect(x, y + 44., w - controls, 32.),
+                status,
+                13.,
+                Regular,
+                s.muted,
+            );
+            let action = rect(x + w - 272., actions_y, 142., 32.);
             if track {
                 if u.button(action, "Kopyayla sürdür", false) && self.pending_copy.is_none() {
                     self.choose_copy();
@@ -353,7 +305,10 @@ impl Studio {
             }
         }
         let eq = self.monitor.as_ref().map_or(&self.deck.eq, |m| &m.eq);
-        let processing = self.monitor.as_ref().map_or(self.prefs.eq, |m| !m.bypassed);
+        let processing = self
+            .monitor
+            .as_ref()
+            .map_or(self.prefs.eq, |m| !m.stopping());
         let box_r = rect(x, actions_y + 40., w, 231.);
         u.fill(box_r, 18., Color::black(0.29));
         u.stroke(box_r, 18., Color::white(0.15));
@@ -369,6 +324,35 @@ impl Studio {
             let a = PRO_FREQ[bands[i]];
             a * (PRO_FREQ[bands[i + 1]] / a).powf(n - i as f32)
         };
+        // The control curve describes gain. Always meter the actual output
+        // independently, even with the response overlay or reduced motion.
+        let live = monitoring || preview || (self.deck.player.is_some() && !self.deck.paused);
+        if !live {
+            self.levels.fill(0.);
+        } else if chart.intersects(&u.clip) {
+            let edges: [f32; 41] = std::array::from_fn(|i| hz(i as f32 / 40.));
+            self.spectrum.read(eq, &edges, &mut self.levels);
+            let cw = chart.width() / self.levels.len() as f32;
+            for (i, &v) in self.levels.iter().enumerate() {
+                let height = v * chart.height();
+                if height < 0.5 {
+                    continue;
+                }
+                let bar = rect(
+                    chart.left() + i as f32 * cw + 1.,
+                    chart.bottom() - height,
+                    (cw - 2.).max(1.),
+                    height,
+                );
+                let tint = Color::hex(0xe0ccff).lerp(s.accent, i as f32 / 39.);
+                u.fill(bar, 2., tint.alpha(0.12 + 0.25 * v));
+                u.fill(
+                    rect(bar.left(), bar.top(), bar.width(), height.min(2.)),
+                    1.,
+                    tint.alpha(0.72),
+                );
+            }
+        }
         if chart.intersects(&u.clip) && self.prefs.response {
             let key = (
                 if processing {
@@ -386,37 +370,14 @@ impl Studio {
                 self.response = Some(ResponseCurve { key, points });
             }
             let out = &self.response.as_ref().unwrap().points;
-            for (i, v) in out.iter().enumerate() {
-                let px = chart.left() + chart.width() * i as f32 / 180.;
-                u.line(
-                    vec2(px, chart.bottom()),
-                    vec2(
-                        px,
-                        chart.center().y - v.clamp(-6., 6.) * chart.height() / 12.,
-                    ),
-                    chart.width() / 180. + 0.5,
-                    s.accent.alpha(0.16),
-                );
-            }
-        } else if chart.intersects(&u.clip)
-            && (monitoring || preview || (self.deck.player.is_some() && !self.deck.paused))
-            && !self.prefs.reduce
-        {
-            let edges: [f32; 41] = std::array::from_fn(|i| hz(i as f32 / 40.));
-            self.spectrum.read(eq, &edges, &mut self.levels);
-            for (i, v) in self.levels.iter().enumerate() {
-                let cw = chart.width() / 40.;
-                let height = v * chart.height();
-                u.fill(
-                    rect(
-                        chart.left() + i as f32 * cw,
-                        chart.bottom() - height,
-                        cw - 2.,
-                        height,
-                    ),
-                    2.,
-                    s.accent.alpha(0.14),
+            let point = |i: usize| {
+                vec2(
+                    chart.left() + chart.width() * i as f32 / 180.,
+                    chart.center().y - out[i].clamp(-6., 6.) * chart.height() / 12.,
                 )
+            };
+            for i in 1..out.len() {
+                u.line(point(i - 1), point(i), 1.4, s.accent.alpha(0.65));
             }
         }
         for n in 0..=4 {
@@ -676,7 +637,7 @@ impl Studio {
         }
         if changed {
             if let Some(monitor) = &mut self.monitor {
-                monitor.apply(self.prefs.config(), false);
+                monitor.apply(self.prefs.config());
             }
             self.prefs.sync(&self.deck.eq);
             self.modified();
