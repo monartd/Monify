@@ -539,7 +539,7 @@ impl Studio {
         let yy = yy + 47.;
         u.text(rect(x, yy, w, 30.), "Efektler", 20., Bold, s.text);
         let fw = (w + 8.) / 4.;
-        for (i, label) in [
+        let effects: [&str; rustify_audio::eq::EqEffect::ALL.len()] = [
             "Efektsiz",
             "Su altı",
             "Su altı dalgası",
@@ -548,10 +548,16 @@ impl Studio {
             "Yankı",
             "Koro",
             "Reverb",
-        ]
-        .iter()
-        .enumerate()
-        {
+            "Tremolo",
+            "Otomatik pan",
+            "Flanger",
+            "Vibrato",
+            "Kısa yankı",
+            "Drive",
+            "Bit Crusher",
+            "Ring Mod",
+        ];
+        for (i, label) in effects.iter().enumerate() {
             let r = rect(
                 x + fw * (i % 4) as f32,
                 yy + 41. + 41. * (i / 4) as f32,
@@ -564,7 +570,7 @@ impl Studio {
                 changed = true
             }
         }
-        let yy = yy + 139.;
+        let yy = yy + 57. + 41. * effects.len().div_ceil(4) as f32;
         u.text(
             rect(x, yy, w, 30.),
             "Ekolayzır profilleri",
@@ -584,7 +590,7 @@ impl Studio {
                 changed = true
             }
         }
-        let yy = yy + 172.;
+        let yy = yy + 49. + 41. * (PRESETS.len() - 1).div_ceil(4) as f32;
         u.text(rect(x, yy, w, 30.), "Kişisel profiller", 20., Bold, s.text);
         for i in 0..3 {
             let r = rect(x, yy + 40. + i as f32 * 43., w, 36.);

@@ -10,7 +10,7 @@ serde = { version = "1", features = ["derive"] }
 
 [package]
 name = "monify-studio"
-version = "0.3.10"
+version = "0.3.11"
 edition = "2024"
 publish = false
 

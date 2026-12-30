@@ -352,7 +352,7 @@ impl Prefs {
         }
         s.friends.retain(|v| crate::friends::valid(v));
         s.friends.truncate(24);
-        s.fx = s.fx.min(7);
+        s.fx = EqEffect::from_index(s.fx).index();
         s.gains = s.gains.map(|v| v.clamp(-6., 6.));
         s
     }
@@ -392,7 +392,7 @@ impl Prefs {
         self.eq = true;
     }
 }
-pub const PRESETS: [(&str, [f32; 6]); 13] = [
+pub const PRESETS: [(&str, [f32; 6]); 25] = [
     ("Sıfırla", [0.; 6]),
     ("Derin bas", [5., 3., 0., -1., 0., 1.]),
     ("Vokal", [-2., -1., 1., 3., 4., 1.]),
@@ -406,6 +406,18 @@ pub const PRESETS: [(&str, [f32; 6]); 13] = [
     ("Elektronik", [5., 2., -3., 0., 2., 4.]),
     ("Klasik", [1., 1., 0., 0., 1., 2.]),
     ("Podcast", [-5., -2., 1., 4., 3., -2.]),
+    ("Hip-Hop", [5., 2., -1., 2., 1., 2.]),
+    ("Trap", [6., 1., -2., 0., 3., 3.]),
+    ("R&B", [3., 2., 0., 2., 1., 1.]),
+    ("Pop", [2., 1., -1., 2., 3., 2.]),
+    ("Metal", [3., 1., -2., 2., 4., 2.]),
+    ("Techno", [4., 4., -2., -1., 1., 3.]),
+    ("House", [3., 4., -1., 0., 2., 2.]),
+    ("Indie", [0., 1., 2., 1., 2., 3.]),
+    ("Piyano", [-2., 1., 2., 2., 1., 0.]),
+    ("Sinema", [4., 1., -1., 3., 2., 1.]),
+    ("Bas azalt", [-5., -3., -1., 0., 0., 0.]),
+    ("Yumuşak tiz", [0., 0., 1., 0., -3., -4.]),
 ];
 
 pub struct Deck {

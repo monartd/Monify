@@ -23,11 +23,19 @@ pub enum EqEffect {
     Echo,
     Chorus,
     Reverb,
+    Tremolo,
+    AutoPan,
+    Flanger,
+    Vibrato,
+    Slapback,
+    Drive,
+    BitCrusher,
+    RingMod,
 }
 
 impl EqEffect {
     /// Stable order used by the UI and persisted settings.
-    pub const ALL: [EqEffect; 8] = [
+    pub const ALL: [EqEffect; 16] = [
         EqEffect::None,
         EqEffect::Underwater,
         EqEffect::UnderwaterWave,
@@ -36,6 +44,14 @@ impl EqEffect {
         EqEffect::Echo,
         EqEffect::Chorus,
         EqEffect::Reverb,
+        EqEffect::Tremolo,
+        EqEffect::AutoPan,
+        EqEffect::Flanger,
+        EqEffect::Vibrato,
+        EqEffect::Slapback,
+        EqEffect::Drive,
+        EqEffect::BitCrusher,
+        EqEffect::RingMod,
     ];
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(EqEffect::None)
@@ -53,6 +69,14 @@ impl EqEffect {
             EqEffect::Echo => "Echo",
             EqEffect::Chorus => "Chorus",
             EqEffect::Reverb => "Reverb",
+            EqEffect::Tremolo => "Tremolo",
+            EqEffect::AutoPan => "Auto Pan",
+            EqEffect::Flanger => "Flanger",
+            EqEffect::Vibrato => "Vibrato",
+            EqEffect::Slapback => "Slapback",
+            EqEffect::Drive => "Drive",
+            EqEffect::BitCrusher => "Bit Crusher",
+            EqEffect::RingMod => "Ring Mod",
         }
     }
 }
@@ -471,7 +495,7 @@ impl EqRuntime {
             EqEffect::LoFi => {
                 self.fx_coeffs[0] = Biquad::lowpass(self.fs, 3400., 0.70);
             }
-            EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
+            _ => {}
         }
     }
     fn reset_fx_states(&mut self) {
@@ -542,6 +566,11 @@ impl EqRuntime {
             let rate = match self.active_effect {
                 EqEffect::UnderwaterWave => WATER_LFO_HZ as f64,
                 EqEffect::Chorus => CHORUS_LFO_HZ,
+                EqEffect::Tremolo => 4.5,
+                EqEffect::AutoPan => 0.32,
+                EqEffect::Flanger => 0.24,
+                EqEffect::Vibrato => 5.1,
+                EqEffect::RingMod => 72.,
                 _ => 0.,
             };
             if rate > 0. {
@@ -595,6 +624,29 @@ impl EqRuntime {
                             ch.hold_n -= 1;
                         }
                         ch.hold_v
+                    }
+                    EqEffect::Tremolo => dry * (0.68 + 0.32 * phase.sin() as f32),
+                    EqEffect::AutoPan => {
+                        let side = if channel % 2 == 0 { 1. } else { -1. };
+                        dry * (0.5 + side * 0.45 * phase.sin() as f32).sqrt()
+                    }
+                    EqEffect::Drive => (dry * 3.2).tanh() * 0.58,
+                    EqEffect::BitCrusher => (dry * 32.).round() / 32.,
+                    EqEffect::RingMod => dry * (0.3 + 0.7 * phase.sin() as f32),
+                    EqEffect::Slapback => {
+                        let delayed = ch.echo.read(fs * 0.092);
+                        ch.echo.write(dry);
+                        dry * 0.83 + delayed * 0.43
+                    }
+                    EqEffect::Flanger => {
+                        let delayed = ch.chorus.read(fs * (0.003 + 0.0024 * phase.sin() as f32));
+                        ch.chorus.write(dry + delayed * 0.28);
+                        dry * 0.65 + delayed * 0.42
+                    }
+                    EqEffect::Vibrato => {
+                        let delayed = ch.chorus.read(fs * (0.006 + 0.00065 * phase.sin() as f32));
+                        ch.chorus.write(dry);
+                        delayed
                     }
                     EqEffect::Echo => {
                         let delayed = ch.echo.read(fs * 0.24);
