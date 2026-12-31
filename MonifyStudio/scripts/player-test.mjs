@@ -94,6 +94,16 @@ test('device, state, empty and disconnect use the WebKit bridge', () => {
   ])
   assert.ok(s.isClosed())
 })
+test('spoken URI survives incomplete SDK track metadata', () => {
+  for (const type of ['episode','chapter']) {
+    const s = load()
+    s.handlers.player_state_changed({
+      track_window: { current_track: { uri: 'spotify:'+type+':ABC', name:'Bölüm', images:[{url:'cover'}] } },
+      paused: true, duration: 80000, position: 500
+    })
+    assert.deepEqual(s.events[0].item, { type, id:'ABC', name:'Bölüm', images:[{url:'cover'}], duration_ms:80000 })
+  }
+})
 test('SDK error details stay out of messages', () => {
   const errors = ['initialization_error', 'authentication_error', 'account_error', 'autoplay_failed', 'playback_error']
   for (const kind of errors){

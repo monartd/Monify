@@ -2,9 +2,9 @@ use super::*;
 use Weight::{Bold, Regular};
 use style::COLORS;
 
-fn row(u: &mut Canvas, b: Rect, y: f32, label: &str) -> Rect {
+pub(super) fn row(u: &mut Canvas, b: Rect, y: f32, label: &str) -> Rect {
     let a = rect(b.left(), y, b.width(), 46.);
-    u.fill(a, 13., Color::white(0.06));
+    u.fill(a, u.skin.frame(a), u.skin.card.alpha(0.32));
     u.text(
         rect(a.left() + 15., y, a.width() - 278., 46.),
         label,
@@ -18,7 +18,7 @@ fn link(u: &mut Canvas, b: Rect, y: f32, title: &str, action: &str) -> bool {
     let a = row(u, b, y, title);
     let q = u.hit(("link", title), a, false);
     if q.hovered {
-        u.fill(a, 13., Color::white(0.06))
+        u.fill(a, u.skin.frame(a), u.skin.accent.alpha(0.11))
     }
     u.right(
         rect(a.right() - 266., y, 225., 46.),
@@ -41,17 +41,17 @@ fn toggle(u: &mut Canvas, b: Rect, y: f32, title: &str, on: bool) -> bool {
     let position = u.motion(("switch", title), button, f32::from(on), Tuning::SNAP);
     u.fill(
         button,
-        13.,
+        u.skin.button(button),
         Color::white(0.19).lerp(u.skin.accent, position),
     );
     u.fill(
         rect(button.left() + 2. + 19. * position, y + 13., 20., 20.),
-        10.,
+        u.skin.button(button) * 0.83,
         Color::WHITE,
     );
     q.clicked
 }
-fn section(u: &mut Canvas, b: Rect, y: f32, title: &str) -> f32 {
+pub(super) fn section(u: &mut Canvas, b: Rect, y: f32, title: &str) -> f32 {
     u.text(
         rect(b.left(), y, b.width(), 32.),
         title,
@@ -119,6 +119,13 @@ impl Studio {
             y += 56.
         }
         y = section(u, b, y + 14., "Görünüm");
+        if u.button(
+            rect(b.right() - 157., y - 43., 157., 33.),
+            "Varsayılana dön",
+            false,
+        ) {
+            self.reset_appearance();
+        }
         let current = FPS_LIMITS
             .iter()
             .position(|&v| v == self.prefs.fps)
@@ -136,17 +143,7 @@ impl Studio {
             u.c.request_repaint();
         }
         y += 56.;
-        if link(
-            u,
-            b,
-            y,
-            "Tema",
-            if self.prefs.flat {
-                "Spotify"
-            } else {
-                "Liquid Glass"
-            },
-        ) {
+        if link(u, b, y, "Temalar", COLORS[self.prefs.palette].0) {
             self.go(Page::Themes)
         }
         y += 56.;
@@ -170,10 +167,10 @@ impl Studio {
                 if u.pill(
                     rect(a.right() - 281. + i as f32 * 90., a.top() + 8., 86., 30.),
                     label,
-                    self.prefs.glass == preset,
+                    self.prefs.glass[..4] == preset[..4],
                     false,
                 ) {
-                    self.prefs.glass = preset;
+                    self.prefs.glass[..4].copy_from_slice(&preset[..4]);
                     self.modified()
                 }
             }
@@ -183,7 +180,6 @@ impl Studio {
                 "Bulanıklık",
                 "Işık kırılması",
                 "Kenar parlaklığı",
-                "Köşe yuvarlaklığı",
             ]
             .into_iter()
             .enumerate()
@@ -191,7 +187,7 @@ impl Studio {
                 let a = row(u, b, y, name);
                 let v = self.prefs.glass[k];
                 let track = rect(a.right() - 264., y + 11., 191., 24.);
-                if let Some(n) = u.slider(name, track, f32::from(v) / 100.) {
+                if let Some(n) = u.slider_mode(name, track, f32::from(v) / 100., true) {
                     self.prefs.glass[k] = (n * 100.).round() as u8;
                     self.modified()
                 }
@@ -455,6 +451,13 @@ impl Studio {
     pub(super) fn themes(&mut self, u: &mut Canvas, b: Rect) -> f32 {
         let s = u.skin;
         let mut y = title(u, b, "Temalar");
+        if u.button(
+            rect(b.right() - 157., b.top() + 3., 157., 33.),
+            "Varsayılana dön",
+            false,
+        ) {
+            self.reset_theme();
+        }
         let w = ((b.width() - 20.) / 2.).min(357.);
         let h = w * 0.625;
         for (i, theme) in ["Spotify", "Liquid Glass"].into_iter().enumerate() {
@@ -497,7 +500,8 @@ impl Studio {
                 self.modified()
             }
         }
-        y = section(u, b, y + h + 80., "Renk paletleri");
+        y = self.background_picker(u, b, y + h + 76.);
+        y = section(u, b, y + 16., "Renk paletleri");
         let cols = ((b.width() + 12.) / 182.).floor().max(3.) as usize;
         let step = (b.width() + 12.) / cols as f32;
         for (i, (name, _)) in COLORS.iter().enumerate() {
@@ -509,12 +513,12 @@ impl Studio {
                 90.,
             );
             let q = u.hit(("palette", i), a, false);
-            u.gradient(a, 12., skin.top, skin.bottom);
-            u.stroke(a, 12., Color::white(0.10));
+            u.gradient(a, s.frame(a), skin.top, skin.bottom);
+            u.stroke(a, s.frame(a), Color::white(0.10));
             if self.prefs.palette == i || q.hovered {
-                u.stroke(a.expand(2.), 14., s.accent);
+                u.stroke(a.expand(2.), s.frame(a.expand(2.)), s.accent);
                 if self.prefs.palette == i {
-                    u.stroke(a.expand(1.), 13., s.accent);
+                    u.stroke(a.expand(1.), s.frame(a.expand(1.)), s.accent);
                     u.icon(
                         rect(a.right() - 30., a.top() + 5., 23., 23.),
                         20.,
@@ -545,20 +549,22 @@ impl Studio {
                     "Kiraz çiçeği",
                     "Gece mavisi",
                     "Saf siyah",
+                    "Boğaz turkuazı",
+                    "Kadife kırmızı",
+                    "Safran sarısı",
+                    "Orkide moru",
+                    "Fıstık yeşili",
+                    "Kobalt mavisi",
+                    "Bakır ve kömür",
+                    "Buzul grisi",
                 ][i],
                 12.,
                 Regular,
                 skin.muted,
             );
-            for (j, col) in [
-                skin.accent,
-                skin.accent.lerp(skin.text, 0.52),
-                skin.text,
-                skin.muted,
-                skin.top,
-            ]
-            .into_iter()
-            .enumerate()
+            for (j, col) in [skin.accent, skin.play, skin.text, skin.muted, skin.card]
+                .into_iter()
+                .enumerate()
             {
                 let dot = rect(a.left() + 11. + j as f32 * 19., a.bottom() - 27., 15., 15.);
                 u.fill(dot, 8., col);
@@ -592,17 +598,17 @@ fn segments(
     };
     let w = width / options.len() as f32;
     let track = rect(r.right() - width - 11., y + 7., width, 32.);
-    u.fill(track, 16., Color::white(0.09));
+    u.fill(track, u.skin.button(track), u.skin.player.alpha(0.6));
     let position = u.motion(("selector", label), track, current as f32, Tuning::SNAP);
     let pill = rect(track.left() + w * position, track.top(), w, 32.);
-    u.fill(pill, 16., Color::white(0.2));
-    u.stroke(pill, 16., Color::white(0.22));
+    u.fill(pill, u.skin.button(pill), u.skin.accent.alpha(0.26));
+    u.stroke(pill, u.skin.button(pill), Color::white(0.22));
     let mut value = None;
     for (i, t) in options.iter().enumerate() {
         let a = rect(track.left() + w * i as f32, track.top(), w, 32.);
         let q = u.hit(("segment", label, i), a, false);
         if i != current && q.hovered {
-            u.fill(a, 16., Color::white(0.07))
+            u.fill(a, u.skin.button(a), Color::white(0.07))
         }
         u.middle(
             a,
@@ -641,14 +647,16 @@ impl Studio {
                 y += 56.;
             }};
         }
-        check!("Kapak rengini arka plana uygula", ambient);
+        y = self.rounding_controls(u, b, y);
         choice!("Yerleşim", density, &["Sıkı", "Normal", "Rahat"]);
         choice!("Widget boyutu", size, &["Küçük", "Normal", "Büyük"]);
-        if link(u, b, y, "Yazı tipi", FONTS[self.prefs.font]) {
-            self.prefs.font = (self.prefs.font + 1) % FONTS.len();
-            self.modified()
-        }
+        self.font_picker(u, b, y);
         y += 56.;
+        choice!(
+            "Yazı kalınlığı",
+            font_weight,
+            &["İnce", "Normal", "Orta", "Kalın"]
+        );
         check!("Hafif cam paneller", lightweight_panels);
         check!("Hareketi azalt", reduce);
         check!("Kapat düğmesi pencereyi küçültsün", minimize);
@@ -667,11 +675,42 @@ impl Studio {
             }
         }
         y += 56.;
-        if toggle(u, b, y, "Karıştır", self.deck.shuffle) {
-            self.shuffle()
+        if let Some(mode) = segments(
+            u,
+            b,
+            y,
+            "Karıştırma",
+            &["Kapalı", "Normal", "Akıllı"],
+            self.shuffle_mode(),
+        ) {
+            self.set_shuffle(mode)
         }
         y += 56.;
-        check!("Yerel listede farklı sanatçılarla karıştır", smart);
+        if self.shuffle_mode() != 0 {
+            if self.prefs.smart {
+                u.icon(
+                    rect(b.left(), y + 4., 22., 24.),
+                    16.,
+                    Icon::Sparkles,
+                    u.skin.accent,
+                );
+                u.text(
+                    rect(b.left() + 28., y + 4., b.width() - 192., 24.),
+                    "Benzer şarkılar sırada yıldızla gösterilir.",
+                    12.,
+                    Regular,
+                    u.skin.muted,
+                );
+            }
+            if u.button(
+                rect(b.right() - 151., y, 151., 32.),
+                "Varsayılana dön",
+                false,
+            ) {
+                self.set_shuffle(0);
+            }
+            y += 42.;
+        }
         check!("Yerel parçalarda otomatik geçiş", auto_next);
         let prior = self.prefs.transition;
         choice!(

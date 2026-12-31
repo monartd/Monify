@@ -32,6 +32,7 @@ impl Studio {
             && let Some(cue) = self.deck.cue.take()
         {
             self.deck.pos = cue.index;
+            self.mix.heard(&cue.item.source);
             self.deck.current = Some(cue.item);
             self.deck.apply(&self.prefs);
         }

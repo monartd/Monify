@@ -58,7 +58,7 @@ impl Studio {
     }
 }
 
-fn time(ms: u64) -> String {
+pub(super) fn time(ms: u64) -> String {
     format!("{}:{:02}", ms / 60000, (ms / 1000) % 60)
 }
 pub(super) fn field(
@@ -102,6 +102,14 @@ impl Studio {
             }
             return;
         }
+        if self.cinema {
+            self.shortcuts(u.c);
+            if self.cinema && !self.focus_search {
+                self.cinema_view(u);
+                return;
+            }
+            self.cinema = false;
+        }
         let gap = s.gap;
         let top = 38.;
         let compact = self.prefs.compact || (self.friends.open && w < 1170.);
@@ -129,15 +137,7 @@ impl Studio {
         self.sidebar(u, left, compact);
         self.header(u, x, body.right(), top);
         if s.flat {
-            u.fill(
-                body.expand(8.),
-                s.radius,
-                if self.prefs.ambient && self.deck.current.is_some() {
-                    Color::black(0.26)
-                } else {
-                    Color::hex(0x121214)
-                },
-            )
+            u.fill(body.expand(8.), s.radius, s.player.alpha(0.32))
         }
         let filters = matches!(self.page, Page::Spotify(Feed::Search(..)));
         let start = body.top() + if filters { self.filters(u, body) } else { 0. };
@@ -184,7 +184,7 @@ impl Studio {
         let r = rect(cx - 257., cy - 203., 514., 406.);
         let y = r.top();
         let s = u.skin;
-        u.glass(r, 27.);
+        u.glass(r, s.radius);
         let paint = |u: &mut Canvas, x: f32, w: f32, h: f32, a: f32| {
             u.c.painter(u.layer, u.clip).gradient(
                 rect(x - w / 2., y + 56. - h / 2., w, h),
@@ -429,7 +429,7 @@ impl Studio {
             if selected > 0. || hover > 0. {
                 u.fill(
                     row,
-                    19.,
+                    s.button(row),
                     Color::white(0.07 * hover).lerp(s.accent.alpha(0.16), selected),
                 )
             }
@@ -540,7 +540,7 @@ impl Studio {
             top += 42.;
             if let Some(q) = self.list_filter.as_mut() {
                 let a = rect(x + 14., top, w - 28., 29.);
-                u.fill(a, 14., Color::white(0.09));
+                u.fill(a, s.button(a), Color::white(0.09));
                 let edit = field(u.c, "search-lists", a, q, "Kitaplıkta ara");
                 if edit.changed {
                     self.side_scroll.jump(0.)
@@ -557,7 +557,11 @@ impl Studio {
                 let width = u.words(tag, 12.) + 28.;
                 let a = rect(x + 15., top, width, 27.);
                 let q = u.hit("show-lists", a, false);
-                u.fill(a, 14., Color::white(if q.hovered { 0.17 } else { 0.105 }));
+                u.fill(
+                    a,
+                    s.button(a),
+                    Color::white(if q.hovered { 0.17 } else { 0.105 }),
+                );
                 u.middle(a, tag, 12., s.text);
                 if q.clicked {
                     self.go(if self.logged {
@@ -603,7 +607,7 @@ impl Studio {
             let t = list.item(self, i);
             let on = matches!(&self.page,Page::Spotify(Feed::Collection(key)) if *key==t.source);
             if on || (q.hovered && !self.side_scroll.moving()) {
-                u.fill(a, 10., Color::white(if on { 0.12 } else { 0.07 }))
+                u.fill(a, s.frame(a), Color::white(if on { 0.12 } else { 0.07 }))
             }
             let cover = if compact {
                 rect(r.center().x - 22., yy + 4., 44., 44.)
@@ -662,7 +666,8 @@ impl Studio {
     }
     fn header(&mut self, u: &mut Canvas, x: f32, right: f32, y: f32) {
         let s = u.skin;
-        u.glass(rect(x, y, 84., 42.), 21.);
+        let history = rect(x, y, 84., 42.);
+        u.glass(history, s.button(history));
         for (i, icon) in [Icon::ChevronLeft, Icon::ChevronRight]
             .into_iter()
             .enumerate()
@@ -694,17 +699,17 @@ impl Studio {
         let length = (right - x - 247.).min(501.);
         let area = rect((x + right - length + 50.) / 2., y, length, 42.);
         let home = rect(area.left() - 50., y, 42., 42.);
-        u.glass(home, 21.);
+        u.glass(home, s.button(home));
         if self.page == Page::Home {
-            u.fill(home, 21., s.accent.alpha(0.18))
+            u.fill(home, s.button(home), s.accent.alpha(0.18))
         }
         if u.tool("home", home, Icon::Home, self.page == Page::Home) {
             self.go(Page::Home);
             self.scroll.jump(0.)
         }
-        u.glass(area, 21.);
+        u.glass(area, s.button(area));
         let inner = area.shrink(3.5);
-        u.fill(inner, 18., Color::white(0.115));
+        u.fill(inner, s.button(inner), Color::white(0.115));
         let enter = u.c.input.key(Key::Enter);
         let was = self.editing_query;
         let edit = field(
@@ -739,6 +744,8 @@ impl Studio {
             if !term.is_empty() {
                 let kind = match self.page {
                     Page::Spotify(Feed::Search(_, k)) => k,
+                    Page::Home if self.home_tab == 2 => Kind::Show,
+                    Page::Home if self.home_tab == 3 => Kind::Book,
                     _ => Kind::All,
                 };
                 let f = if term.starts_with('@') && !term.trim_start_matches('@').trim().is_empty()
@@ -769,7 +776,7 @@ impl Studio {
             u.c.request_repaint_after(at.saturating_duration_since(Instant::now()))
         }
         let friends = rect(right - 94., y, 42., 42.);
-        u.glass(friends, 21.);
+        u.glass(friends, s.button(friends));
         let q = u.hit("friends", friends, false);
         let col = if self.friends.open || q.hovered {
             s.accent
@@ -811,10 +818,8 @@ impl Studio {
             Source::Artist(_) | Source::User(_) | Source::Profile
         ) {
             r.width() / 2.
-        } else if r.width() <= 60. {
-            8.
         } else {
-            u.skin.cover
+            u.skin.frame(r)
         };
         if let Some(image) = image {
             u.image(r, radius, image)
@@ -839,7 +844,7 @@ impl Studio {
                 .collect();
             u.middle(r, &initials.to_uppercase(), r.width() * 0.32, u.skin.text);
         } else {
-            u.gradient(r, radius, Color::hex(0x46405e), Color::hex(0x201e32));
+            u.gradient(r, radius, u.skin.card, u.skin.player);
             u.icon(
                 r,
                 r.width() * 0.41,
@@ -855,12 +860,6 @@ impl Studio {
             )
         }
         u.stroke(r, radius, Color::white(0.075));
-    }
-    pub(super) fn shuffle(&mut self) {
-        self.deck.shuffle = !self.deck.shuffle;
-        if self.deck.online() {
-            self.action(Action::Shuffle(self.deck.shuffle))
-        }
     }
     pub(super) fn favorite(&self, t: &Item) -> bool {
         if let Source::File(p) = &t.source {
@@ -894,7 +893,7 @@ impl Studio {
     fn transport(&mut self, u: &mut Canvas, r: Rect) {
         let s = u.skin;
         u.panel(r, self.prefs.lightweight_panels);
-        u.fill(r, s.radius, Color::black(0.33));
+        u.fill(r, s.radius, s.player.alpha(0.70));
         let (cx, cy) = (r.center().x, r.center().y);
         let cover = rect(r.left() + 13., cy - 27., 54., 54.);
         let compact = r.width() < 1040.;
@@ -911,6 +910,15 @@ impl Studio {
             if t.explicit {
                 badge(u, x, cy + 1.);
                 offset = 23.
+            }
+            if self.is_suggestion(&t.source) {
+                u.icon(
+                    rect(x + offset, cy, 16., 20.),
+                    14.,
+                    Icon::Sparkles,
+                    s.accent,
+                );
+                offset += 20.;
             }
             u.raw_text(
                 rect(x + offset, cy, space - offset, 20.),
@@ -963,7 +971,12 @@ impl Studio {
             );
         }
         let spot = |dx: f32| rect(cx + dx - 18., r.top() + 10., 36., 36.);
-        if u.tool("shuffle", spot(-86.), Icon::Shuffle, self.deck.shuffle) {
+        if u.tool(
+            "shuffle",
+            spot(-86.),
+            self.shuffle_icon(),
+            self.deck.shuffle,
+        ) {
             self.shuffle()
         }
         if u.tool("previous", spot(-45.), Icon::Backward, false) {
@@ -975,51 +988,10 @@ impl Studio {
         if u.tool("next", spot(45.), Icon::Forward, false) {
             self.skip(true)
         }
-        if u.tool(
-            "repeat",
-            spot(86.),
-            if self.deck.repeat == 2 {
-                Icon::RepeatOne
-            } else {
-                Icon::Repeat
-            },
-            self.deck.repeat != 0,
-        ) {
-            self.deck.repeat = (self.deck.repeat + 1) % 3;
-            if self.deck.online() {
-                self.action(Action::Repeat(self.deck.repeat))
-            }
-        }
+        self.repeat_control(u, spot(86.));
         let len = self.deck.current.as_ref().map_or(0, |t| t.duration);
-        let position = self.deck.position().min(len);
         let rail = rect(cx - extent / 2. + 34., r.top() + 49., extent - 68., 22.);
-        u.right(
-            rect(rail.left() - 54., rail.top(), 44., 22.),
-            &time(position),
-            12.,
-            s.muted,
-        );
-        u.text(
-            rect(rail.right() + 10., rail.top(), 44., 22.),
-            &time(len),
-            12.,
-            Regular,
-            s.muted,
-        );
-        if let Some(v) = u.slider("seek", rail, position as f32 / len.max(1) as f32)
-            && len > 0
-        {
-            let ms = (v * len as f32) as u64;
-            if self.deck.online() {
-                self.action(Action::Seek(ms))
-            } else if let Some(p) = &self.deck.player
-                && p.seek_ms(ms).is_err()
-            {
-                self.notice = Some("Konum değiştirilemedi.".into())
-            } else {
-                self.deck.apply(&self.prefs)
-            }
-        }
+        self.seek_control(u, rail, len, false);
         let step = if compact { 29. } else { 35. };
         let vl = if compact { 70. } else { 104. };
         let vr = rect(r.right() - 53. - vl, cy - 13., vl, 26.);
@@ -1074,23 +1046,42 @@ impl Studio {
                 self.go(Page::Local)
             }
         }
-        let v = u.slider("volume", vr, self.prefs.level);
-        let muted = self.prefs.level == 0.;
-        let mute = u.tool(
-            "mute",
-            icon(1.),
-            if muted { Icon::VolumeX } else { Icon::Volume },
-            false,
-        );
-        if let Some(n) = v.or_else(|| mute.then_some(if muted { 0.55 } else { 0. })) {
-            self.prefs.level = n;
-            self.modified();
-            if let Some(p) = &self.deck.player {
-                p.set_volume(self.prefs.volume())
-            }
-            if self.logged && self.ready && self.deck.player.is_none() && self.eq_preview.is_none()
-            {
-                self.action(Action::Volume((100. * n).round() as u8))
+        self.volume_control(u, vr, icon(1.));
+        if self.deck.current.is_some() && u.c.screen.height() >= 480. {
+            let spot = icon(if compact { 5. } else { 6. });
+            let open = if r.width() >= 1220. {
+                let area = rect(spot.right() - 95., cy - 16., 92., 32.);
+                let q = u.hit("cinema", area, false);
+                u.fill(
+                    area,
+                    s.button(area),
+                    s.card.alpha(if q.hovered { 0.77 } else { 0.4 }),
+                );
+                u.icon(
+                    rect(area.left() + 7., area.top(), 22., 32.),
+                    15.,
+                    Icon::Expand,
+                    s.text,
+                );
+                u.text(
+                    rect(area.left() + 33., area.top(), 55., 32.),
+                    "Sinema",
+                    12.,
+                    Bold,
+                    s.text,
+                );
+                q.clicked
+            } else {
+                u.tool("cinema", spot, Icon::Expand, false)
+            };
+            if open {
+                self.cinema = true;
+                self.editing_query = false;
+                self.focus_search = false;
+                self.query_at = None;
+                self.capture = None;
+                u.c.set_focus(None);
+                u.c.request_repaint();
             }
         }
         if u.tool(

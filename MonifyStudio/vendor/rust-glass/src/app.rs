@@ -95,8 +95,11 @@ pub trait App {
     fn decorations(&self) -> bool { true }
     /// Corner radius of the window in points, for an application that draws its
     /// own frame. Corners stay square when maximized, in full screen and where
-    /// the surface cannot be transparent. Read when the window is created.
+    /// the surface cannot be transparent. Sampled on every draw.
     fn corner_radius(&self) -> f32 { 0.0 }
+    /// Request a transparent surface at creation, including for apps whose
+    /// adjustable corners happen to be square at launch.
+    fn transparent_window(&self) -> bool { self.corner_radius() > 0.0 }
     /// Target period for scheduled frames. None allows display refresh rate.
     /// A limit only applies to pending work and never starts a repaint timer on its own.
     fn frame_limit(&self) -> Option<Duration> { None }
@@ -273,8 +276,8 @@ struct Live {
     config: wgpu::SurfaceConfiguration,
     renderer: Option<Renderer>,
     raster: Option<crate::raster::Raster>,
-    /// Radius of the window corners in points, 0 for a surface without alpha.
-    corner: f32,
+    /// Whether the configured surface supports transparent corners.
+    corner: bool,
     cursor: Cursor,
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
@@ -288,7 +291,7 @@ struct Graphics {
     config: wgpu::SurfaceConfiguration,
     renderer: Option<Renderer>,
     raster: Option<crate::raster::Raster>,
-    corner: f32,
+    corner: bool,
 }
 
 /// What outlives a destroyed window, so that images and glyphs are still there in the next one.
@@ -300,17 +303,17 @@ struct Parked {
     fullscreen: bool,
 }
 
-fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration, radius: f32) -> f32 {
-    if radius <= 0.0 {
-        return 0.0;
+fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration, requested: bool) -> bool {
+    if !requested {
+        return false;
     }
     if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
         config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
-        return radius;
+        return true;
     }
     config.alpha_mode = wgpu::CompositeAlphaMode::Auto;
     window.set_transparent(false);
-    0.0
+    false
 }
 
 /// Wayland has no way to hide a window.
@@ -556,7 +559,7 @@ impl<A: App> Host<A> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_decorations(self.app.decorations())
-            .with_transparent(self.app.corner_radius() > 0.0)
+            .with_transparent(self.app.transparent_window())
             .with_title(&o.title)
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
@@ -672,7 +675,7 @@ impl<A: App> Host<A> {
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         // Keep one drawable available while Metal presents the previous frame.
         config.desired_maximum_frame_latency = if cfg!(target_os = "macos") && o.vsync { 2 } else { 1 };
-        let corner = round_corners(window, &caps, &mut config, self.app.corner_radius());
+        let corner = round_corners(window, &caps, &mut config, self.app.transparent_window());
         if !cpu { surface.configure(&gpu.device, &config); }
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
         let raster = cpu.then(crate::raster::Raster::default);
@@ -808,7 +811,7 @@ impl<A: App> Host<A> {
             if !caps.formats.contains(&p.config.format) {
                 return Err("the surface has another format than the one before".into());
             }
-            let corner = round_corners(&window, &caps, &mut p.config, self.app.corner_radius());
+            let corner = round_corners(&window, &caps, &mut p.config, self.app.transparent_window());
             Ok((window, access, surface, corner))
         });
         match opened {
@@ -936,10 +939,10 @@ impl<A: App> Host<A> {
             // Without the wait for the display.
             enc = Instant::now() - looked;
             let view = frame.texture.create_view(&Default::default());
-            let square = live.corner <= 0.0
+            let square = !live.corner
                 || live.window.is_maximized()
                 || live.window.fullscreen().is_some();
-            renderer.corner = if square { 0.0 } else { live.corner * ppp };
+            renderer.corner = if square { 0.0 } else { self.app.corner_radius() * ppp };
             renderer.render(&self.ctx.paint.data, &view, width, height);
             self.info.gpu = renderer.frame_stats;
             live.window.pre_present_notify();

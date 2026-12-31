@@ -208,8 +208,9 @@ function report(state){
     checkMedia(watch,now);
     poll(delay);
   }
-  emit('state',{item:{type:t.type||'track',id:t.id,name:t.name,artists:t.artists,album:t.album,
-    explicit:t.explicit,duration_ms:state.duration},position:state.position,paused:state.paused,
+  const spoken=/^spotify:(episode|chapter):([a-zA-Z0-9]+)$/.exec(t.uri);
+  emit('state',{item:{type:spoken?.[1]||t.type||'track',id:spoken?.[2]||t.id,name:t.name,artists:t.artists,album:t.album,
+    images:t.images,explicit:t.explicit,duration_ms:state.duration},position:state.position,paused:state.paused,
     shuffle:state.shuffle,repeat:state.repeat_mode});
 }
 window.onSpotifyWebPlaybackSDKReady=()=>{

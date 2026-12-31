@@ -121,3 +121,41 @@ Tüm uygulamalar|All apps|Alle Apps|Toutes les apps|Todas las apps|Todos os apps
 İzinleri yenile|Renew access|Neu erlauben|Réautoriser|Renovar acceso|Renovar acesso|Rinnova accesso|Обновить доступ|再認証|重新授权|재승인
 Spotify izinleri|Spotify permissions|Spotify-Berechtigungen|Autorisations Spotify|Permisos de Spotify|Permissões do Spotify|Autorizzazioni Spotify|Разрешения Spotify|Spotifyの権限|Spotify 权限|Spotify 권한
 Kitaplığını değiştirmek için Spotify iznini yenile.|Renew Spotify access to update your library.|Spotify-Zugriff für die Bibliothek erneuern.|Renouvelez l’accès Spotify pour modifier la bibliothèque.|Renueva el acceso a Spotify para modificar la biblioteca.|Renove o acesso ao Spotify para alterar a biblioteca.|Rinnova l’accesso a Spotify per aggiornare la libreria.|Обновите доступ к Spotify для изменения медиатеки.|ライブラリを変更するにはSpotifyに再認証してください。|重新授权 Spotify 以更新音乐库。|보관함을 변경하려면 Spotify 권한을 갱신하세요.
+Karıştırma|Shuffle|Zufallsmodus|Lecture aléatoire|Aleatorio|Aleatório|Riproduzione casuale|Перемешивание|シャッフル|随机播放|셔플
+Akıllı|Smart|Smart|Intelligent|Inteligente|Inteligente|Smart|Умный|スマート|智能|스마트
+Akıllı sıra|Smart queue|Smarte Warteschlange|File intelligente|Cola inteligente|Fila inteligente|Coda intelligente|Умная очередь|スマート再生リスト|智能队列|스마트 대기열
+Benzer şarkılar sırada yıldızla gösterilir.|Similar songs have a star in the queue.|Ähnliche Titel sind mit einem Stern markiert.|Une étoile indique les titres similaires.|Las canciones similares llevan una estrella.|As músicas semelhantes têm uma estrela.|I brani simili hanno una stella.|Похожие треки отмечены звёздочкой.|似ている曲には星が付きます。|相似歌曲会标上星号。|비슷한 곡에 별표가 표시됩니다.
+Karıştırma kapalı|Shuffle off|Zufall aus|Lecture aléatoire désactivée|Aleatorio desactivado|Aleatório desligado|Riproduzione casuale disattivata|Перемешивание выключено|シャッフルオフ|随机播放已关闭|셔플 끄기
+Normal karıştırma|Normal shuffle|Zufallswiedergabe|Lecture aléatoire|Aleatorio normal|Aleatório normal|Riproduzione casuale|Обычное перемешивание|通常のシャッフル|普通随机播放|일반 셔플
+Akıllı karıştırma|Smart shuffle|Smart Shuffle|Lecture aléatoire intelligente|Aleatorio inteligente|Aleatório inteligente|Riproduzione casuale smart|Умное перемешивание|スマートシャッフル|智能随机播放|스마트 셔플
+Podcast’lerin|Your podcasts|Deine Podcasts|Tes podcasts|Tus podcasts|Os teus podcasts|I tuoi podcast|Твои подкасты|保存したポッドキャスト|你的播客|내 팟캐스트
+Sesli kitapların|Your audiobooks|Deine Hörbücher|Tes livres audio|Tus audiolibros|Os teus audiolivros|I tuoi audiolibri|Твои аудиокниги|保存したオーディオブック|你的有声书|내 오디오북
+Podcast keşfet|Discover podcasts|Podcasts entdecken|Découvrir des podcasts|Descubrir podcasts|Descobrir podcasts|Scopri podcast|Найти подкасты|ポッドキャストを探す|发现播客|팟캐스트 탐색
+Sesli kitap keşfet|Discover audiobooks|Hörbücher entdecken|Découvrir des livres audio|Descubrir audiolibros|Descobrir audiolivros|Scopri audiolibri|Найти аудиокниги|オーディオブックを探す|发现有声书|오디오북 탐색
+Podcast|Podcast|Podcast|Podcast|Podcast|Podcast|Podcast|Подкаст|ポッドキャスト|播客|팟캐스트
+Sesli kitap|Audiobook|Hörbuch|Livre audio|Audiolibro|Audiolivro|Audiolibro|Аудиокнига|オーディオブック|有声书|오디오북
+Kitaplığın yükleniyor…|Loading your library…|Bibliothek wird geladen…|Chargement de la bibliothèque…|Cargando tu biblioteca…|A carregar a tua biblioteca…|Caricamento libreria…|Загрузка медиатеки…|ライブラリを読み込み中…|正在加载音乐库…|보관함 불러오는 중…
+Katalog yükleniyor…|Loading catalog…|Katalog wird geladen…|Chargement du catalogue…|Cargando catálogo…|A carregar o catálogo…|Caricamento catalogo…|Загрузка каталога…|カタログを読み込み中…|正在加载目录…|카탈로그 불러오는 중…
+Bölümler yükleniyor…|Loading episodes or chapters…|Folgen oder Kapitel werden geladen…|Chargement des épisodes ou chapitres…|Cargando episodios o capítulos…|A carregar episódios ou capítulos…|Caricamento episodi o capitoli…|Загрузка выпусков или глав…|エピソードまたは章を読み込み中…|正在加载单集或章节…|에피소드 또는 챕터 불러오는 중…
+Kitaplığında kayıtlı podcast yok.|No saved podcasts.|Keine gespeicherten Podcasts.|Aucun podcast enregistré.|No hay podcasts guardados.|Sem podcasts guardados.|Nessun podcast salvato.|Нет сохранённых подкастов.|保存済みのポッドキャストはありません。|没有已保存的播客。|저장된 팟캐스트가 없습니다.
+Kitaplığında kayıtlı sesli kitap yok.|No saved audiobooks.|Keine gespeicherten Hörbücher.|Aucun livre audio enregistré.|No hay audiolibros guardados.|Sem audiolivros guardados.|Nessun audiolibro salvato.|Нет сохранённых аудиокниг.|保存済みのオーディオブックはありません。|没有已保存的有声书。|저장된 오디오북이 없습니다.
+Podcast bulunamadı. Başka bir başlık ara.|No podcasts found. Try another title.|Keine Podcasts gefunden. Versuche einen anderen Titel.|Aucun podcast trouvé. Essaie un autre titre.|No hay podcasts. Prueba con otro título.|Sem podcasts. Experimenta outro título.|Nessun podcast trovato. Prova un altro titolo.|Подкасты не найдены. Попробуй другое название.|別のポッドキャスト名で検索してください。|未找到播客。请尝试其他名称。|다른 팟캐스트 제목을 검색하세요.
+Sesli kitap bulunamadı. Katalog ülkeye göre değişebilir.|No audiobooks found. Availability varies by country.|Keine Hörbücher gefunden. Das Angebot ist länderabhängig.|Aucun livre audio trouvé. Le catalogue varie selon le pays.|Sin audiolibros. El catálogo depende del país.|Sem audiolivros. O catálogo varia por país.|Nessun audiolibro. Il catalogo varia in base al Paese.|Аудиокниги не найдены. Каталог зависит от страны.|オーディオブックが見つかりません。配信は国により異なります。|未找到有声书。目录因国家而异。|오디오북이 없습니다. 국가별로 제공 여부가 다릅니다.
+Bu podcast için bölüm bulunamadı.|No episodes found for this podcast.|Keine Folgen für diesen Podcast gefunden.|Aucun épisode pour ce podcast.|Este podcast no tiene episodios.|Sem episódios para este podcast.|Nessun episodio per questo podcast.|У этого подкаста нет выпусков.|このポッドキャストにはエピソードがありません。|此播客没有单集。|이 팟캐스트에 에피소드가 없습니다.
+Bu kitap için erişilebilir bölüm bulunamadı.|No chapters available for this book.|Keine Kapitel für dieses Buch verfügbar.|Aucun chapitre disponible pour ce livre.|Este libro no tiene capítulos disponibles.|Sem capítulos disponíveis para este livro.|Nessun capitolo disponibile per questo libro.|Нет доступных глав этой книги.|この本に利用可能な章がありません。|这本书没有可用章节。|이 책에 이용 가능한 챕터가 없습니다.
+Spotify bu bölümleri hesabında oynatmaya açmamış.|These items are unavailable for your Spotify account.|Diese Inhalte sind für dein Spotify-Konto nicht verfügbar.|Ces contenus sont indisponibles pour ton compte Spotify.|Contenido no disponible en tu cuenta de Spotify.|Conteúdo indisponível na tua conta Spotify.|Contenuti non disponibili per il tuo account Spotify.|Материалы недоступны для твоего аккаунта Spotify.|このSpotifyアカウントでは再生できません。|你的 Spotify 帐户无法播放这些内容。|이 Spotify 계정으로 재생할 수 없습니다.
+Varsayılana dön|Reset to default|Zurücksetzen|Réinitialiser|Restablecer|Restaurar padrão|Ripristina|Сбросить|初期設定に戻す|恢复默认|기본값 복원
+Arka plan|Background|Hintergrund|Arrière-plan|Fondo|Fundo|Sfondo|Фон|背景|背景|배경
+Şarkı kapağı|Cover art|Titelbild|Pochette|Portada|Capa|Copertina|Обложка|ジャケット|歌曲封面|앨범 표지
+Animasyon|Animation|Animation|Animation|Animación|Animação|Animazione|Анимация|アニメーション|动画|애니메이션
+Sabit renk|Solid color|Einfarbig|Couleur unie|Color sólido|Cor sólida|Tinta unita|Сплошной цвет|単色|纯色|단색
+Açık renkler, metinlerin okunabilmesi için koyulaştırılır.|Light colors are darkened for readability.|Helle Farben werden für bessere Lesbarkeit abgedunkelt.|Les couleurs claires sont assombries pour faciliter la lecture.|Los colores claros se oscurecen para facilitar la lectura.|As cores claras são escurecidas para facilitar a leitura.|I colori chiari vengono scuriti per facilitare la lettura.|Светлые цвета затемняются для удобства чтения.|文字を読みやすくするために明るい色は暗くなります。|浅色会变暗以便阅读。|가독성을 위해 밝은 색상이 어두워집니다.
+Çerçeve yuvarlaklığı|Frame rounding|Rahmenrundung|Arrondi des cadres|Redondeo de marcos|Cantos das molduras|Angoli dei riquadri|Скругление рамок|フレームの丸み|边框圆角|프레임 모서리
+Düğme yuvarlaklığı|Button rounding|Tastenrundung|Arrondi des boutons|Redondeo de botones|Cantos dos botões|Angoli dei pulsanti|Скругление кнопок|ボタンの丸み|按钮圆角|버튼 모서리
+Yazı kalınlığı|Font weight|Schriftstärke|Graisse|Grosor de letra|Peso da fonte|Spessore del carattere|Толщина шрифта|文字の太さ|字重|글꼴 굵기
+İnce|Light|Leicht|Fin|Fina|Leve|Leggero|Тонкий|細字|细体|얇게
+Orta|Medium|Mittel|Moyen|Media|Médio|Medio|Средний|中太|中等|중간
+Kalın|Bold|Fett|Gras|Negrita|Negrito|Grassetto|Жирный|太字|粗体|굵게
+Sinema|Cinema|Kino|Cinéma|Cine|Cinema|Cinema|Кино|シネマ|影院|시네마
+Duraklatıldı|Paused|Pausiert|En pause|En pausa|Em pausa|In pausa|Пауза|一時停止|已暂停|일시 정지
+Şimdi çalıyor|Now playing|Aktuelle Wiedergabe|Lecture en cours|Sonando|Tocando agora|In riproduzione|Сейчас играет|再生中|正在播放|지금 재생 중

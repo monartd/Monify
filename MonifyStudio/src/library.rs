@@ -27,6 +27,18 @@ fn category(t: &Item) -> Kind {
         _ => Kind::Song,
     }
 }
+
+fn empty_message(f: &Feed) -> &'static str {
+    match f {
+        Feed::Shows => "Kitaplığında kayıtlı podcast yok.",
+        Feed::Books => "Kitaplığında kayıtlı sesli kitap yok.",
+        Feed::Search(_, Kind::Show) => "Podcast bulunamadı. Başka bir başlık ara.",
+        Feed::Search(_, Kind::Book) => "Sesli kitap bulunamadı. Katalog ülkeye göre değişebilir.",
+        Feed::Collection(Source::Show(_)) => "Bu podcast için bölüm bulunamadı.",
+        Feed::Collection(Source::Book(_)) => "Bu kitap için erişilebilir bölüm bulunamadı.",
+        _ => "Sonuç bulunamadı.",
+    }
+}
 fn heading(u: &mut Canvas, b: Rect, y: f32, name: &str) -> f32 {
     u.text(
         rect(b.left(), y, b.width(), 30.),
@@ -142,10 +154,7 @@ impl Rows {
                 .filter(|a| a.playable() && a.file() == t.file())
                 .cloned()
                 .collect();
-            app.deck.queue = tracks;
-            if let Some(index) = app.deck.queue.iter().position(|v| v.source == t.source) {
-                app.play(index)
-            }
+            app.select_queue(tracks, &t.source);
         } else {
             app.select(t, &[]);
         }
@@ -197,50 +206,74 @@ impl Studio {
             .enumerate()
         {
             let width = u.words(title, 13.) + 27.;
+            if x + width > b.right() && x > b.left() {
+                x = b.left();
+                y += 39.;
+            }
             if u.pill(rect(x, y, width, 31.), title, i == self.home_tab, false) {
                 self.home_tab = i;
                 self.scroll.jump(0.);
-                if i >= 2 {
-                    let f = if i == 2 { Feed::Shows } else { Feed::Books };
-                    if !self.feeds.contains_key(&f) {
-                        self.feed(f, false)
-                    }
-                }
             }
             x += width + 8.;
         }
         y += 46.;
         if self.home_tab >= 2 {
-            let (f, k, title) = if self.home_tab == 2 {
-                (Feed::Shows, Kind::Show, "Podcast’lerin")
+            let (saved, kind, title, term, discover) = if self.home_tab == 2 {
+                (
+                    Feed::Shows,
+                    Kind::Show,
+                    "Podcast’lerin",
+                    "podcast",
+                    "Podcast keşfet",
+                )
             } else {
-                (Feed::Books, Kind::Book, "Sesli kitapların")
+                (
+                    Feed::Books,
+                    Kind::Book,
+                    "Sesli kitapların",
+                    "audiobook",
+                    "Sesli kitap keşfet",
+                )
             };
-            let items = Rows::natural(self, Page::Spotify(f.clone()));
-            y = heading(u, b, y, title);
-            y = self.grid(u, b, y, &items, false);
-            if items.len == 0 && self.feeds.get(&f).is_some_and(|a| !a.busy) {
-                u.text(
-                    rect(b.left(), y, b.width(), 32.),
-                    "Kitaplığında erişilebilir bir kayıt yok.",
-                    14.,
-                    Regular,
-                    s.muted,
-                );
-                if u.button(rect(b.left(), y + 42., 166., 34.), "Kataloğu keşfet", false) {
-                    self.go(Page::Spotify(Feed::Search(
-                        if k == Kind::Show {
-                            "podcast"
-                        } else {
-                            "audiobook"
-                        }
-                        .into(),
-                        k,
-                    )))
+            // /me endpoints only return saved items. Load a real catalog
+            // search independently, even if the library is empty or denied.
+            let catalog = Feed::Search(term.into(), kind);
+            for feed in [&catalog, &saved] {
+                if !self.feeds.contains_key(feed) {
+                    self.feed(feed.clone(), false);
                 }
-                y += 90.;
             }
-            return self.tail(u, b, y, &f);
+            let items = Rows::natural(self, Page::Spotify(saved.clone()));
+            if items.len > 0 && self.all_button(u, b, y, title) {
+                self.go(Page::Spotify(saved));
+                return y;
+            }
+            y = heading(u, b, y, title);
+            if items.len == 0 {
+                y = self.tail(u, b, y, &saved);
+            } else {
+                y = self.grid(u, b, y, &items, true);
+                if self.page != Page::Home {
+                    return y;
+                }
+            }
+            y += 14.;
+            if u.tool(
+                "refresh-spoken",
+                rect(b.right() - 36., y, 36., 32.),
+                Icon::Redo,
+                false,
+            ) {
+                self.feed(catalog.clone(), false);
+                self.feed(saved, false);
+            }
+            let items = Rows::natural(self, Page::Spotify(catalog.clone()));
+            y = heading(u, b, y, discover);
+            y = self.grid(u, b, y, &items, false);
+            if self.page != Page::Home {
+                return y;
+            }
+            return self.tail(u, b, y, &catalog);
         }
         if self.home_tab == 0 {
             let mut quick = Vec::with_capacity(10);
@@ -287,7 +320,7 @@ impl Studio {
                     f32::from(q.hovered && !self.scroll.moving()),
                     Tuning::SNAP,
                 );
-                u.fill(r, 10., Color::white(0.085 * (1. + glow)));
+                u.fill(r, s.frame(r), s.card.alpha(0.39 + 0.22 * glow));
                 let a = rect(r.left() + 4., r.top() + 4., 48., 48.);
                 let (name, subtitle) = if let Some((rows, index)) = t {
                     let image = rows.cover(self, *index);
@@ -458,10 +491,10 @@ impl Studio {
                 continue;
             }
             let response = u.hit(("topic", i), a, false);
-            let color = Color::hex(*rgb);
-            u.gradient(a, 19., color, color.lerp(Color::hex(0x110e2d), 0.68));
+            let color = Color::hex(*rgb).lerp(s.card, 0.31);
+            u.gradient(a, s.frame(a), color, color.lerp(Color::hex(0x110e2d), 0.68));
             if response.hovered && !self.scroll.moving() {
-                u.fill(a, 19., Color::white(0.11))
+                u.fill(a, s.frame(a), Color::white(0.11))
             }
             u.text(
                 rect(a.left() + 15., a.top() + 12., a.width() - 101., 25.),
@@ -489,11 +522,11 @@ impl Studio {
             } else {
                 u.gradient(
                     tile,
-                    8.,
+                    s.frame(tile),
                     color.lerp(Color::WHITE, 0.43),
                     color.lerp(s.ink, 0.34),
                 );
-                u.stroke(tile, 8., Color::white(0.17));
+                u.stroke(tile, s.frame(tile), Color::white(0.17));
                 u.icon(tile, 34., *icon, Color::white(0.93))
             }
             if response.clicked {
@@ -580,7 +613,7 @@ impl Studio {
                 let radius = if matches!(t.source, Source::User(_) | Source::Artist(_)) {
                     side / 2.
                 } else {
-                    s.cover
+                    s.frame(art)
                 };
                 u.fill(art.expand(3.), radius + 3., s.accent.alpha(0.24 * lift));
             }
@@ -637,7 +670,12 @@ impl Studio {
             s.muted,
         );
         if b.width() > 680. {
-            u.text(rect(album, y, 145., 23.), "Albüm", 11.5, Regular, s.muted)
+            let column = match &items.page {
+                Page::Spotify(Feed::Collection(Source::Show(_))) => "Podcast",
+                Page::Spotify(Feed::Collection(Source::Book(_))) => "Sesli kitap",
+                _ => "Albüm",
+            };
+            u.text(rect(album, y, 145., 23.), column, 11.5, Regular, s.muted)
         }
         u.right(rect(duration - 60., y, 60., 23.), "Süre", 11.5, s.muted);
         let height = s.row - 1.8;
@@ -657,7 +695,7 @@ impl Studio {
             let share = !self.scroll.moving()
                 && (q.hovered || u.c.input.pointer.is_some_and(|p| row.contains(p)));
             if share {
-                u.fill(row, 9., Color::white(0.085))
+                u.fill(row, s.frame(row), s.card.alpha(0.42))
             }
             let ix = rect(x + 3., top, 34., height);
             if share && t.available {
@@ -696,12 +734,21 @@ impl Studio {
                 Bold,
                 main,
             );
-            let extra = if t.explicit {
+            let mut extra = if t.explicit {
                 badge(u, x + 90., row.center().y + 0.5);
                 23.
             } else {
                 0.
             };
+            if self.page == Page::Queue && self.is_suggestion(&t.source) {
+                u.icon(
+                    rect(x + 90. + extra, row.center().y, 16., 18.),
+                    14.,
+                    Icon::Sparkles,
+                    s.accent,
+                );
+                extra += 20.;
+            }
             u.raw_text(
                 rect(x + 90. + extra, row.center().y, width - extra, 18.),
                 &t.detail,
@@ -750,7 +797,13 @@ impl Studio {
         let s = u.skin;
         let row = rect(b.left(), y + 7., b.width(), 35.);
         if p.busy {
-            u.text(row, "Yükleniyor…", 14., Regular, s.muted)
+            let status = match f {
+                Feed::Shows | Feed::Books => "Kitaplığın yükleniyor…",
+                Feed::Search(_, Kind::Show | Kind::Book) => "Katalog yükleniyor…",
+                Feed::Collection(Source::Show(_) | Source::Book(_)) => "Bölümler yükleniyor…",
+                _ => "Yükleniyor…",
+            };
+            u.text(row, status, 14., Regular, s.muted)
         } else if !p.error.is_empty() {
             u.text(
                 rect(row.left(), row.top(), b.width() - 153., 35.),
@@ -761,7 +814,11 @@ impl Studio {
             );
             if u.button(
                 rect(row.right() - 137., row.top(), 137., 35.),
-                "Tekrar dene",
+                if matches!(f, Feed::Shows | Feed::Books) {
+                    "Yenile"
+                } else {
+                    "Tekrar dene"
+                },
                 false,
             ) {
                 self.feed(f.clone(), p.offset > 0)
@@ -783,7 +840,7 @@ impl Studio {
                 self.feed(f.clone(), true)
             }
         } else if p.items.is_empty() {
-            u.text(row, "Sonuç bulunamadı.", 14., Regular, s.muted);
+            u.text(row, empty_message(f), 14., Regular, s.muted);
         } else {
             return y;
         }
@@ -810,10 +867,12 @@ impl Studio {
         let w = b.width() - 150.;
         self.art(u, parent, rect(b.left(), y, 127., 127.));
         u.text(rect(x, y - 1., w, 39.), &parent.title, 28., Bold, s.text);
+        let spoken = matches!(parent.source, Source::Book(_) | Source::Show(_));
+        let unit = if spoken { "bölüm" } else { "parça" };
         let detail = if items.len == 0 || !items.item(self, 0).playable() {
             parent.detail.clone()
         } else if more {
-            format!("{}  ·  {}+ parça", parent.detail, items.len)
+            format!("{}  ·  {}+ {unit}", parent.detail, items.len)
         } else {
             let minutes = Rows::source(self, &items.page)
                 .iter()
@@ -825,7 +884,7 @@ impl Studio {
             } else {
                 format!("{minutes} dk")
             };
-            format!("{}  ·  {} parça  ·  {duration}", parent.detail, items.len)
+            format!("{}  ·  {} {unit}  ·  {duration}", parent.detail, items.len)
         };
         u.text(rect(x, y + 38., w, 22.), &detail, 13.4, Regular, s.muted);
         if matches!(parent.source, Source::User(_)) {
@@ -867,7 +926,7 @@ impl Studio {
             if u.tool(
                 "collection-shuffle",
                 rect(pos + 51., y + 87., 39., 39.),
-                Icon::Shuffle,
+                self.shuffle_icon(),
                 self.deck.shuffle,
             ) {
                 self.shuffle()
@@ -879,7 +938,7 @@ impl Studio {
         let busy = self.pending_saves.contains(&parent.source);
         let save = rect(pos, y + 89., if renew { 155. } else { 121. }, 34.);
         let q = u.hit("save-collection", save, false);
-        u.glass(save, 17.);
+        u.glass(save, s.button(save));
         u.icon(
             rect(pos + 6., save.top(), 29., 34.),
             16.,
@@ -924,6 +983,10 @@ impl Studio {
             rect(b.left(), y + 134., b.width(), 23.),
             if renew {
                 "Kitaplığını değiştirmek için Spotify iznini yenile."
+            } else if spoken && items.len > 0 && first.is_none() {
+                "Spotify bu bölümleri hesabında oynatmaya açmamış."
+            } else if spoken {
+                ""
             } else {
                 &names
             },
@@ -933,7 +996,7 @@ impl Studio {
         );
         let sort = rect(b.left(), y + 168., 230., 34.);
         let q = u.hit("list-sort", sort, false);
-        u.glass(sort, 17.);
+        u.glass(sort, s.button(sort));
         u.text(
             rect(sort.left() + 14., sort.top(), 175., 34.),
             ["Özel sıra", "Başlık", "Sanatçı", "Süre"][self.sort],
@@ -959,6 +1022,7 @@ impl Studio {
         let (title, feed) = match &self.page {
             Page::Local => ("Dosyalar", None),
             Page::Favorites => ("Beğenilenler", None),
+            Page::Queue if self.shuffle_mode() == 2 => ("Akıllı sıra", None),
             Page::Queue => ("Çalma sırası", None),
             Page::Spotify(f) if self.logged => {
                 let title = match &f {
@@ -986,6 +1050,7 @@ impl Studio {
                 Kind::List,
                 Kind::People,
                 Kind::Show,
+                Kind::Book,
             ] {
                 let picks = Rows::indexed(
                     items.page.clone(),
@@ -1141,6 +1206,94 @@ mod tests {
         assert_eq!(next.item(&app, 0).title, "0");
         app.sort = 0;
         assert_eq!(Rows::results(&mut app).item(&app, 0).title, "B");
+    }
+
+    #[test]
+    fn spoken_home_and_collections_work_without_saved_items() {
+        use rust_glass::headless::Headless;
+        let mut h = Headless::new(890, 615, 1.).unwrap();
+        for (tab, saved, kind, term, source, episode) in [
+            (
+                2,
+                Feed::Shows,
+                Kind::Show,
+                "podcast",
+                Source::Show("S".into()),
+                "EP",
+            ),
+            (
+                3,
+                Feed::Books,
+                Kind::Book,
+                "audiobook",
+                Source::Book("B".into()),
+                "C",
+            ),
+        ] {
+            let mut app = Studio::new(Prefs::default());
+            let (tx, rx) = mpsc::channel();
+            app.session = Some(tx);
+            app.logged = true;
+            app.ready = true;
+            app.home_tab = tab;
+            let catalog = Feed::Search(term.into(), kind);
+            h.step(&mut app, 1. / 60., &[]);
+            assert!(matches!(rx.try_recv(),Ok(Action::Read(f,0)) if f==catalog));
+            assert!(matches!(rx.try_recv(),Ok(Action::Read(f,0)) if f==saved));
+            h.step(&mut app, 1. / 60., &[]);
+            assert!(rx.try_recv().is_err());
+            let parent = Item {
+                source: source.clone(),
+                ..track("Series")
+            };
+            if tab == 2 {
+                app.bus.send(Event::Data(saved.clone(), 0, vec![], false));
+            } else {
+                app.bus
+                    .send(Event::Failed(saved.clone(), "Unavailable".into()));
+            }
+            app.bus
+                .send(Event::Data(catalog.clone(), 1, vec![parent], false));
+            h.step(&mut app, 1. / 60., &[]);
+            assert!(app.feed_items(&saved).is_empty());
+            let rows = Rows::natural(&app, Page::Spotify(catalog));
+            assert_eq!(rows.len, 1);
+            rows.select(&mut app, 0);
+            let collection = Feed::Collection(source);
+            assert_eq!(app.page, Page::Spotify(collection.clone()));
+            assert!(
+                rx.try_iter()
+                    .any(|a| matches!(a,Action::Read(f,0) if f==collection))
+            );
+            let row = Item {
+                source: Source::Episode(episode.into()),
+                album: String::new(),
+                ..track("Part")
+            };
+            let locked = Item {
+                source: Source::Episode("locked".into()),
+                available: false,
+                ..track("Restricted")
+            };
+            app.bus
+                .send(Event::Data(collection.clone(), 2, vec![row, locked], false));
+            h.step(&mut app, 1. / 60., &[]);
+            let list = Rows::results(&mut app);
+            assert_eq!(list.item(&app, 0).album, "Series");
+            list.select(&mut app, 1);
+            assert!(rx.try_recv().is_err());
+            list.select(&mut app, 0);
+            assert!(
+                matches!(rx.try_recv(),Ok(Action::Play(ids)) if ids==[format!("spotify:episode:{episode}")])
+            );
+            app.sdk(serde_json::json!({"type":"state","item":{"type":"episode","id":episode,"name":"Part"},"position":500,"paused":false}));
+            assert!(app.awaiting.is_none());
+            assert_eq!(
+                app.deck.current.as_ref().unwrap().source,
+                Source::Episode(episode.into())
+            );
+            assert!(!app.deck.paused);
+        }
     }
 
     #[test]

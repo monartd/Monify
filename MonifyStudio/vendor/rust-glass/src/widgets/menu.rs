@@ -23,12 +23,13 @@ pub struct MenuItem<'a> {
     shortcut: &'a str,
     checked: bool,
     destructive: bool,
+    family: Option<&'a str>,
 }
 
 impl<'a> MenuItem<'a> {
     /// Creates a menu item.
     pub fn new(label: &'a str) -> Self {
-        Self { label, icon: None, shortcut: "", checked: false, destructive: false }
+        Self { label, icon: None, shortcut: "", checked: false, destructive: false, family: None }
     }
     /// Shows `icon` before the label.
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -83,7 +84,7 @@ impl Widget for MenuItem<'_> {
         }
         let h = ui.ctx.animate_bool(r.id, r.hovered, Tuning::SNAP);
         let st = TextStyle::new(ui.ctx.theme.body_size).weight(Weight::Medium);
-        let l = ui.layout_text(self.label, &st);
+        let l = ui.ctx.text.layout_in_family(self.label, &st, self.family);
         let s = ui.layout_text(self.shortcut, &TextStyle::new(ui.ctx.theme.caption_size));
         let c = if self.destructive { Color::RED } else { ui.surface.text_color() };
         let (fill, sec) = (ui.surface.fill_color(), ui.surface.secondary_color());
@@ -244,13 +245,19 @@ pub struct ComboBox<'a> {
     options: &'a [&'a str],
     width: f32,
     max_height: Option<f32>,
+    font_labels: bool,
 }
 
 impl<'a> ComboBox<'a> {
     /// Creates a combo box that sets `selected` to the index of the chosen
     /// option.
     pub fn new(selected: &'a mut usize, options: &'a [&'a str]) -> Self {
-        Self { selected, options, width: 180.0, max_height: None }
+        Self { selected, options, width: 180.0, max_height: None, font_labels: false }
+    }
+    /// For a list of font families, render each name in the family it selects.
+    pub fn font_labels(mut self) -> Self {
+        self.font_labels = true;
+        self
     }
     /// Sets the width of the button and its menu. The default is 180.
     pub fn width(mut self, width: f32) -> Self {
@@ -275,7 +282,11 @@ impl<'a> ComboBox<'a> {
             MenuButton::new(label).chevron().min_width(self.width).menu_width(self.width).show(ui, |ui| {
                 let mut draw = |ui: &mut Ui| {
                     for (i, o) in self.options.iter().enumerate() {
-                        if ui.add(MenuItem::new(o).checked(i == now)).clicked {
+                        let mut item = MenuItem::new(o).checked(i == now);
+                        if self.font_labels {
+                            item.family = Some(o);
+                        }
+                        if ui.add(item).clicked {
                             pick = Some(i);
                         }
                     }

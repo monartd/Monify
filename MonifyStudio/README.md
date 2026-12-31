@@ -1,8 +1,26 @@
-# Monify 0.3.11
+# Monify 0.4.0
 
 Apple Silicon Mac için Türkçe müzik uygulaması. Uygulamanın yeni adı Monify. Önceki Studio sürümünün ayarları ve kayıtlı oturumu korunur.
 
-## Yeni ses seçenekleri
+## Sinema ve görünüm
+
+- Bir parça çalarken alt çubuktan **Sinema** düğmesine bas. Dar pencerede aynı yerde genişletme simgesi görünür. Sağ üstteki simge tam ekranı açıp kapatır. **Esc** veya çarpı ile önceki sayfaya dönebilirsin. İlerleme, ses ve çalma sırası korunur.
+- **Ayarlar → Görünüm → Temalar** sayfasında 20 renk paleti var. Bir palet seçtiğinde arka plan, paneller, kartlar, metinler, düğmeler ve oynatıcı birlikte değişir.
+- **Arka plan** seçimi paletten bağımsızdır. **Tema** paletin zeminini, **Şarkı kapağı** bulanık ve karartılmış kapağı, **Animasyon** hareketli arka planı gösterir. Kapak yoksa tema renkleri kullanılır. **Sabit renk** için dokuz hazır renkten birini seçebilir veya renk seçiciyi kullanabilirsin. Açık tonlar okunabilirlik için koyulaştırılır.
+- **Görünüm** bölümünde çerçeve ve düğmelerin köşelerini ayrı ayrı ayarla. Tam ekran ve büyütülmüş pencere kenarlarını macOS yönetir. **Yazı tipi** listesindeki her ad kendi yazı tipiyle görünür. Monify, bu Mac’te kurulu ve Türkçe karakterleri destekleyen 16 aileye kadar seçenek sunar. **Yazı kalınlığı** için İnce, Normal, Orta veya Kalın seçebilirsin.
+- Değişiklikler anında uygulanır ve kaydedilir. **Varsayılana dön** düğmesi Temalar sayfasında paleti, görünüm stilini ve arka planı sıfırlar. Görünüm başlığındaki düğme ayrıca köşeleri, yazı tipini, kalınlığı ve diğer görünüm ayarlarını sıfırlar. Hesabın ve dosyaların korunur.
+
+## Akıllı karıştırma
+
+Oynatıcıdaki karıştırma düğmesiyle veya **Ayarlar → Çalma → Karıştırma** satırından Kapalı, Normal ve Akıllı arasında geçiş yapabilirsin. Akıllı modda simge yıldıza dönüşür. Monify çalan şarkıyı korur, son dinlenenleri geriye alır ve mümkün olduğunda peş peşe aynı sanatçıyı veya albümü çalmaz. Beğenilerin, oturumda dinleme sıklığın ve yüklenen en çok dinlenenler listesi sıralamayı etkiler.
+
+Monify, aynı kaynaktaki yüklü parçalar arasından sanatçı, albüm, tür veya tempo benzerliğine göre öneriler ekler. Sırada ve oynatıcıda yıldızlı parçalar öneridir. Uygun parça bulunamazsa yalnızca listen çalar. Akıllı modu kapatınca liste eski sırasına döner. Çalan bir öneri varsa önce o biter. Podcast ve sesli kitap bölümlerine öneri eklenmez.
+
+## Podcast ve sesli kitaplar
+
+Ana sayfadaki **Podcast’ler** ve **Sesli kitaplar** sekmelerinde kitaplığın ve katalog sonuçları ayrı yüklenir. Bir başlık seçip bölümüne tıkla. Bu sekmelerde arama yaptığında ilgili içerik türü seçili kalır. [Spotify kataloğu](https://developer.spotify.com/documentation/web-api/reference/search) hesap ülkesine ve erişim izinlerine bağlıdır. Erişime kapalı bölümler soluk görünür.
+
+## Ses seçenekleri
 
 Ekolayzır ekranında bir profil ve bir efekti birlikte kullanabilirsin. **Efektsiz** seçimi bant ayarlarını korur. Kişisel profiller bölümünde bu ikiliyi kaydedebilirsin.
 
@@ -38,11 +56,11 @@ Bir şarkıya tıkladığında Monify kendi oynatıcısını kullanır. Spotify 
 
 Ana sayfa, kitaplık ve arkadaş panelinde fare tekerleğinin her adımı birkaç kareye yayılır. Trackpad hareketlerinde macOS’un doğal yavaşlaması korunur. Çubuğu sürüklediğinde içerik doğrudan işaretçiyi takip eder. **Hareketi azalt** açıkken kaydırma geçişleri de kapanır.
 
-**Kapak rengini arka plana uygula** açıkken arka plan kapaktaki renklerin dağılımını izler. Hareketin hızı varsa yerel dosyadaki BPM veya tür etiketinden gelir. Diğer durumlarda parça ve albüm adlarındaki tarz ipuçları ve kapak tonları kullanılır. Kapak yoksa normal temanın renkleri kullanılır. Ses işlemcisi çalışırken bas, orta ve tiz seviyeleri de hareketi etkiler. Parçayı duraklatınca hareket durur. Kapakların, oynatma ve beğeni düğmelerinin, ayar anahtarlarının ve seçimlerin hareketini **Hareketi azalt** ile kapatabilirsin.
+**Arka plan → Animasyon** seçiliyken arka plan kapaktaki renklerin dağılımını izler. Hareketin hızı varsa yerel dosyadaki BPM veya tür etiketinden gelir. Diğer durumlarda parça ve albüm adlarındaki tarz ipuçları ve kapak tonları kullanılır. Kapak yoksa normal temanın renkleri kullanılır. Ses işlemcisi çalışırken bas, orta ve tiz seviyeleri de hareketi etkiler. Parçayı duraklatınca hareket durur. Kapakların, oynatma ve beğeni düğmelerinin, ayar anahtarlarının ve seçimlerin hareketini **Hareketi azalt** ile kapatabilirsin.
 
 ## Diğer seçenekler
 
-- Ayarlarda **Dil / Language** ile temel arayüz dilini değiştir. Bazı gelişmiş ayarlar ve açıklamalar Türkçe kalır. Yerleşim satır ve kart aralıklarını, widget boyutu genel yakınlaştırmayı değiştirir. Yazı tipi satırına basarak beş seçenek arasında geçiş yap.
+- Ayarlarda **Dil / Language** ile temel arayüz dilini değiştir. Bazı gelişmiş ayarlar ve açıklamalar Türkçe kalır. Yerleşim satır ve kart aralıklarını, widget boyutu genel yakınlaştırmayı değiştirir.
 - Profilin yanındaki simge **Arkadaş etkinliği** panelini açar. Eklediğin adlar [ListenBrainz](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html) hizmetine yalnızca açık dinlemeleri sorgulamak için gönderilir. Spotify arkadaş listesi aktarılmaz. Panel açıkken beş dakikada bir yenilenir. Düşük veride elle yenile. Bu mod küçük kapak ister ve liste sayfalamayı elle yapar. Spotify yayın hızını değiştirmez.
 - Yerel dosyalarda **Ton** ve **Tempo** birbirinden bağımsızdır. RMS dengeleme, çalan sesin ortalama seviyesine göre kademeli ayar yapar. Doğrusal ve kübik örnekleme çıkışa uyarlama yöntemleridir. Ses çıkışı ve örnekleme sonraki dosyada değişir. EQ’da üç kişisel profil kaydedebilir, kazancı −18 ile +6 dB arasında ayarlayabilirsin.
 - **L** tuşu yerel ses dosyasının yanındaki aynı adlı LRC veya TXT dosyasını açar. Kelime ve dolgu vurgusu satır süresinden tahmin edilir. Doğu Asya dillerinde okunuşlar macOS ile cihazda üretilir ve hatalı olabilir. **⌘⇧M** mini oynatıcıyı açar ve kapatır. Medya tuşları ön planda macOS’un ilettiği olaylara bağlıdır.
@@ -66,7 +84,7 @@ Spotify’ın [masaüstü uygulamalarına sunduğu giriş yöntemi](https://deve
 - **Ayarlar → Çalma → Parça geçişi** için Kapalı, 1, 3 veya 6 saniye seçebilirsin. Varsayılan 3 saniyedir. Otomatik geçiş açıkken uyumlu yerel dosyalarda sonraki parça önceden hazırlanır ve iki parça aynı ses çıkışında çapraz geçişle çalınır. Kısa parçalarda süre kısalır. Monify’ın gömülü ve tarayıcıdaki Spotify oynatıcıları sırada yeni bir parça olduğunda ses seviyesini önce azaltır, sonra yükseltir. Spotify içerikleri üst üste çalınmaz. Ağ yükleme süresi ile harici Connect aygıtlarındaki geçişler Monify’ın denetimi dışındadır.
 - Bir parçaya tıkladığında sıra, o parçadan başlayıp yüklenen en fazla 100 uygun parçayla oluşturulur. Spotify’ın erişim kısıtı bildirdiği parçalar soluk görünür. Kitaplık, son dinlenenler ve arama, çalar hazır olmadan da açılabilir. [Çalma listelerinin içeriğine erişim](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items) hesabın izinlerine bağlıdır.
 - **Yerel dosyalar** ile hesapsız dinle. Pencereye sürükleyerek ya da **Dosya ekle** düğmesiyle dosya ekleyebilirsin. **FX Studio** yerel ses için 6 veya 12 bantlı EQ, otomatik kazanç, sınırlayıcı, canlı spektrum, 15 efekt ve 24 profil sunar. Bir noktayı sürükleyerek ayarla veya çift tıklayarak sıfırla. **Dosya çal** bir yerel dosyayı seçip EQ ile çalar ve mevcut sıranın yerini alır. Spotify çalıyorsa önce duraklama onayı beklenir. Spotify parçası çalarken **Kopyayla sürdür**, başlık, sanatçı ve süreyle eşleşen tek bir içe aktarılmış dosya bulursa onu kullanır. Aksi halde aynı parçanın dosyasını seçebilirsin. En fazla üç saniye süre farkı kabul edilir. Monify duraklama onayından sonra aynı konumdan yerel dosyayla devam eder. Çalar boşken **Test sesi** ile altı saniyelik aralıklı bir sinyal dinleyebilirsin. **Etkin / Devre dışı** ile etkisini karşılaştır. Sayfadan çıkmak testi durdurur. [Spotify oynatıcısı](https://developer.spotify.com/documentation/web-playback-sdk/reference) yayını bu ses işlemcisine iletmez.
-- **Temalar** sayfasında Liquid Glass ve düz görünüm, Monify paleti ve 11 ek renk paleti var. **Kitaplığın** başlığından kenar çubuğunu daraltabilirsin.
+- **Temalar** sayfasında Liquid Glass ve düz görünüm, Monify paleti ve 19 ek renk paleti var. **Kitaplığın** başlığından kenar çubuğunu daraltabilirsin.
 
 ## Veri ve gizlilik
 

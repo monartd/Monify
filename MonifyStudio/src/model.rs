@@ -162,6 +162,7 @@ pub enum Event {
 pub struct CoverData {
     pub image: image::RgbaImage,
     pub colors: (u32, u32),
+    pub patches: Box<crate::ambient::Patches>,
 }
 #[derive(Clone)]
 pub struct Bus(pub Sender<Event>, pub Option<Waker>);
@@ -195,8 +196,13 @@ pub struct Prefs {
     pub density: usize,
     pub size: usize,
     pub font: usize,
+    pub font_weight: usize,
     pub lang: usize,
+    // None preserves the legacy ambient switch until a mode is selected.
     pub ambient: bool,
+    pub backdrop: Option<crate::appearance::Backdrop>,
+    pub fixed_hsv: [f32; 3],
+    pub button_round: u8,
     pub low: bool,
     pub reduce: bool,
     pub lightweight_panels: bool,
@@ -221,6 +227,7 @@ pub struct Prefs {
     pub lyric_size: usize,
     pub highlight: usize,
     pub smart: bool,
+    pub shuffle: bool,
     pub media: bool,
 
     pub palette: usize,
@@ -245,8 +252,12 @@ impl Default for Prefs {
             density: 1,
             size: 1,
             font: 0,
+            font_weight: 1,
             lang: 0,
             ambient: true,
+            backdrop: None,
+            fixed_hsv: [0.63, 0.62, 0.23],
+            button_round: 100,
             low: false,
             reduce: false,
             lightweight_panels: true,
@@ -271,6 +282,7 @@ impl Default for Prefs {
             lyric_size: 1,
             highlight: 1,
             smart: false,
+            shuffle: false,
             media: true,
             palette: 0,
             flat: false,
@@ -297,12 +309,24 @@ pub struct Snapshot {
     pub auto: bool,
     pub preamp: f32,
 }
-pub const FONTS: [&str; 5] = [
+// Keep the first five IDs stable for existing settings.
+pub const FONTS: [&str; 16] = [
     "Avenir Next",
     "Helvetica Neue",
     "Georgia",
     "Menlo",
     "Verdana",
+    "Avenir",
+    "Baskerville",
+    "Palatino",
+    "Trebuchet MS",
+    "Courier New",
+    "Times New Roman",
+    "Arial",
+    "American Typewriter",
+    "Charter",
+    "Didot",
+    "Seravek",
 ];
 impl Prefs {
     pub fn transition_ms(&self) -> u64 {
@@ -332,10 +356,14 @@ impl Prefs {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        s.smart &= s.shuffle;
         s.level = s.level.clamp(0., 1.);
         s.glass = s.glass.map(|v| v.min(100));
-        s.palette = s.palette.min(11);
+        s.palette = s.palette.min(crate::style::COLORS.len() - 1);
+        s.fixed_hsv = s.fixed_hsv.map(|v| v.clamp(0., 1.));
+        s.button_round = s.button_round.min(100);
         s.font = s.font.min(FONTS.len() - 1);
+        s.font_weight = s.font_weight.min(3);
         s.lang = s.lang.min(crate::lang::NAMES.len() - 1);
         s.cache = s.cache.min(4);
         s.pitch = s.pitch.clamp(-7, 7);
@@ -446,7 +474,7 @@ impl Deck {
             paused: true,
             queue: vec![],
             pos: 0,
-            shuffle: false,
+            shuffle: p.shuffle,
             repeat: 0,
             progress: 0,
             stamp: std::time::Instant::now(),
@@ -541,7 +569,11 @@ impl Deck {
         self.paused = true;
         self.progress = 0
     }
+    #[cfg(test)]
     pub fn adjacent(&self, next: bool, automatic: bool) -> Option<usize> {
+        self.next_index(next, automatic, false)
+    }
+    pub fn next_index(&self, next: bool, automatic: bool, smart: bool) -> Option<usize> {
         let len = self.queue.len();
         if len == 0 {
             return None;
@@ -549,7 +581,7 @@ impl Deck {
         if automatic && self.repeat == 2 {
             return Some(self.pos);
         }
-        if self.shuffle && next && len > 1 {
+        if self.shuffle && !smart && next && len > 1 {
             return Some((self.pos + rand::random_range(1..len)) % len);
         }
         if next && automatic && self.pos + 1 >= len && self.repeat == 0 {

@@ -1,5 +1,7 @@
 mod ambient;
+mod appearance;
 mod browser;
+mod cinema;
 mod equalizer;
 mod friends;
 mod keys;
@@ -14,9 +16,11 @@ mod preferences;
 mod preview;
 mod profiles;
 mod scroll;
+mod shuffle;
 mod spotify;
 mod style;
 mod transition;
+mod typography;
 mod ui;
 
 use model::*;
@@ -56,10 +60,11 @@ struct Results {
     busy: bool,
     error: String,
 }
-type Background = ((usize, Option<(u32, u32)>, Option<ImageId>), bool, ImageId);
+type Background = (appearance::BackgroundKey, ImageId);
 struct Studio {
     prefs: Prefs,
     deck: Deck,
+    mix: shuffle::Mix,
     page: Page,
     history: Vec<Page>,
     future: Vec<Page>,
@@ -106,7 +111,9 @@ struct Studio {
     list_filter: Option<String>,
     sort: usize,
     home_tab: usize,
+    cinema: bool,
     background: Option<Background>,
+    last_background_uv: Rect,
     fading: Option<(ImageId, f64, Rect)>,
     patches: HashMap<Source, ambient::Patches>,
     motion: ambient::Motion,
@@ -187,6 +194,7 @@ fn image_worker(bus: Bus) -> SyncSender<Item> {
             };
             let cover = read().map(|image| CoverData {
                 colors: style::colors(&image),
+                patches: Box::new(ambient::Patches::sample(&image)),
                 image,
             });
             bus.send(Event::Cover(item.source, cover));
@@ -199,6 +207,7 @@ impl Studio {
         let (tx, events) = mpsc::channel();
         Self {
             deck: Deck::new(&prefs),
+            mix: Default::default(),
             prefs,
             page: Page::Home,
             history: vec![],
@@ -245,7 +254,9 @@ impl Studio {
             list_filter: None,
             sort: 0,
             home_tab: 0,
+            cinema: false,
             background: None,
+            last_background_uv: rect(0., 0., 1., 1.),
             fading: None,
             patches: Default::default(),
             motion: Default::default(),
@@ -304,6 +315,7 @@ impl Studio {
             && matches!(
                 a,
                 Action::Play(_)
+                    | Action::Requeue(..)
                     | Action::Pause
                     | Action::Resume
                     | Action::Next
@@ -365,6 +377,7 @@ impl Studio {
         self.action(Action::Read(f, offset));
     }
     fn enter(&mut self, p: Page) {
+        self.cinema = false;
         self.eq_preview = None;
         self.capture = None;
         self.query_at = None;
@@ -449,6 +462,7 @@ impl Studio {
             return;
         }
         self.eq_preview = None;
+        self.mix.resume_queue = false;
         self.pending_local = None;
         self.pending_copy = None;
         self.pending_play = None;
@@ -466,6 +480,7 @@ impl Studio {
                 self.notice = Some(format!("Dosya çalınamadı. {e}"));
                 return;
             }
+            self.mix.heard(&self.deck.queue[idx].source);
         } else {
             if !self.ready {
                 self.pending_play = Some(idx);
@@ -490,6 +505,10 @@ impl Studio {
             self.player_error = None;
             self.awaiting = Some((t.source.clone(), Some(Instant::now())));
             self.action(Action::Play(ids));
+            if self.deck.shuffle && matches!(t.source, Source::Track(_)) {
+                // Smart mode already supplied a complete ordered URI list.
+                self.action(Action::Shuffle(!self.prefs.smart));
+            }
         }
         self.deck.pos = idx;
         if let Some(w) = &self.bus.1 {
@@ -503,14 +522,12 @@ impl Studio {
         }
         match item.source {
             Source::File(_) | Source::Track(_) | Source::Episode(_) | Source::Chapter(_) => {
-                self.deck.queue = list
+                let tracks = list
                     .iter()
                     .filter(|t| t.playable() && t.file() == item.file())
                     .cloned()
                     .collect();
-                if let Some(i) = self.deck.queue.iter().position(|t| t.source == item.source) {
-                    self.play(i)
-                }
+                self.select_queue(tracks, &item.source)
             }
             _ => {
                 if !matches!(item.source, Source::User(_))
@@ -527,6 +544,10 @@ impl Studio {
         self.pending_copy = None;
         self.eq_preview = None;
         if self.deck.online() {
+            if self.deck.paused && self.mix.resume_queue {
+                self.resume_mix();
+                return;
+            }
             if !self.deck.paused {
                 self.awaiting = None;
             }
@@ -540,8 +561,7 @@ impl Studio {
         } else if !self.deck.queue.is_empty() {
             self.play(self.deck.pos)
         } else if !self.local.is_empty() {
-            self.deck.queue = self.local.clone();
-            self.play(0)
+            self.select_queue(self.local.clone(), &self.local[0].source.clone())
         } else if self.logged {
             self.go(Page::Spotify(Feed::Likes))
         } else {
@@ -549,29 +569,11 @@ impl Studio {
         }
     }
     fn next_index(&self, next: bool, auto: bool) -> Option<usize> {
-        if next
-            && self.prefs.smart
-            && self.deck.shuffle
-            && !(auto && self.deck.repeat == 2)
-            && let Some(current) = self.deck.queue.get(self.deck.pos)
-        {
-            let ids = self
-                .deck
-                .queue
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.detail != current.detail)
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>();
-            if !ids.is_empty() {
-                return Some(ids[rand::random_range(0..ids.len())]);
-            }
-        }
-        self.deck.adjacent(next, auto)
+        self.deck.next_index(next, auto, self.prefs.smart)
     }
     fn skip(&mut self, next: bool) {
         self.pending_copy = None;
-        if self.deck.online() {
+        if self.deck.online() && !self.managed_mix() {
             self.action(if next { Action::Next } else { Action::Previous })
         } else if let Some(idx) = self.next_index(next, false) {
             self.play(idx)
@@ -746,7 +748,9 @@ impl Studio {
                         continue;
                     }
                     if let Some(t) = spotify::parse(&v) {
-                        self.deck.shuffle = v["shuffle_state"] == true;
+                        if !self.prefs.shuffle {
+                            self.deck.shuffle = v["shuffle_state"] == true;
+                        }
                         self.deck.repeat = match v["repeat_state"].as_str() {
                             Some("context") => 1,
                             Some("track") => 2,
@@ -779,6 +783,11 @@ impl Studio {
                     if changed {
                         if matches!(s, Source::Track(_)) {
                             self.feed(Feed::Likes, false)
+                        }
+                        match &s {
+                            Source::Show(_) => self.feed(Feed::Shows, false),
+                            Source::Book(_) => self.feed(Feed::Books, false),
+                            _ => (),
                         }
                         if matches!(s, Source::Playlist(_)) {
                             self.notice = Some(
@@ -840,7 +849,7 @@ impl Studio {
                             self.select(t, &[]);
                         }
                     }
-                    if matches!(f, Feed::Likes | Feed::Lists) {
+                    if matches!(f, Feed::Likes | Feed::Lists | Feed::Books | Feed::Shows) {
                         for t in &items {
                             if !self.pending_saves.contains(&t.source) {
                                 self.saved.insert(t.source.clone(), true);
@@ -976,6 +985,7 @@ impl Studio {
                         self.deck.stop()
                     }
                     self.deck.queue.retain(Item::file);
+                    self.mix.sign_out();
                     self.pending_local = None;
                     if !self.prefs.guest {
                         self.enter(Page::Home)
@@ -990,12 +1000,17 @@ impl Studio {
                     if !self.covers.contains_key(&key) {
                         continue;
                     }
-                    if let Some(CoverData { image: i, colors }) = img {
+                    if let Some(CoverData {
+                        image: i,
+                        colors,
+                        patches,
+                    }) = img
+                    {
                         self.colors.insert(key.clone(), colors);
-                        self.patches
-                            .insert(key.clone(), ambient::Patches::sample(&i));
-                        self.cache_bytes += i.len();
-                        self.cache_bytes -= self.sizes.insert(key.clone(), i.len()).unwrap_or(0);
+                        self.patches.insert(key.clone(), *patches);
+                        let bytes = i.len() + ambient::Patches::BYTES;
+                        self.cache_bytes += bytes;
+                        self.cache_bytes -= self.sizes.insert(key.clone(), bytes).unwrap_or(0);
                         while self.cache_bytes > (128usize << self.prefs.cache) * 1024 * 1024
                             && self.sizes.len() > 1
                         {
@@ -1026,6 +1041,14 @@ impl Studio {
                     }
                 }
             }
+        }
+        // The user can start a smart queue without visiting Liked songs first.
+        if self.logged
+            && self.prefs.smart
+            && !self.prefs.low
+            && !self.feeds.contains_key(&Feed::Likes)
+        {
+            self.feed(Feed::Likes, false);
         }
         if self.bus.1.is_none() && (self.session.is_some() || self.images.is_some()) {
             ctx.request_repaint_after(Duration::from_millis(250))
@@ -1147,6 +1170,13 @@ impl Drop for Studio {
     }
 }
 impl App for Studio {
+    fn transparent_window(&self) -> bool {
+        true
+    }
+    fn corner_radius(&self) -> f32 {
+        f32::from(self.prefs.glass[4]) * 0.28
+    }
+
     fn frame_limit(&self) -> Option<Duration> {
         Some(Duration::from_secs_f64(1. / f64::from(self.prefs.fps)))
     }
@@ -1197,84 +1227,20 @@ impl App for Studio {
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
         self.events(ctx);
         lang::set(self.prefs.lang);
-        let font = FONTS[self.prefs.font];
-        if ctx.text.sans != font {
-            ctx.text.sans = font.into();
-            ctx.text.title = font.into();
-        }
-        let mut skin = Skin::new(self.prefs.flat, self.prefs.palette).custom(self.prefs.glass);
+        self.prefs.apply_typography(ctx);
+        let mut skin = Skin::new(self.prefs.flat, self.prefs.palette)
+            .custom(self.prefs.glass, self.prefs.button_round);
         let scale = [0.84, 1., 1.19][self.prefs.density];
         skin.row *= scale;
         skin.width *= scale;
         skin.space *= scale;
-        let art = self
-            .deck
-            .current
-            .as_ref()
-            .filter(|_| self.prefs.ambient)
-            .and_then(|t| self.colors.get(&t.source))
-            .copied();
-        if let Some((top, bottom)) = art {
-            skin.top = Color::hex(top);
-            skin.bottom = Color::hex(bottom);
-        }
-        let song = self.deck.current.as_ref().filter(|_| self.prefs.ambient);
-        let cover = song.and_then(|t| self.covers.get(&t.source).copied().flatten());
-        let key = (self.prefs.palette, art, cover);
         ctx.theme.dark = true;
         ctx.theme.reduce_motion = self.prefs.reduce;
         ctx.theme.accent = skin.accent;
-        ctx.theme.flat = skin.flat.then_some(Color::hex(0x252527));
-        ctx.clear_color = skin.bottom;
+        ctx.theme.flat = skin.flat.then_some(skin.surface);
         let full = ctx.screen;
         let login = !self.logged && !self.prefs.guest;
-        let solid = skin.flat && !login && art.is_none();
-        let changed = self
-            .background
-            .is_none_or(|(palette, gate, _)| palette != key || gate != login);
-        if solid || changed {
-            if let Some((image, _, _)) = self.fading.take() {
-                ctx.remove_image(image);
-            }
-            if let Some((_, was_login, old)) = self.background.take() {
-                if !solid && !login && !was_login && !self.prefs.reduce {
-                    self.fading = Some((old, ctx.time, self.motion.last()));
-                } else {
-                    ctx.remove_image(old);
-                }
-            }
-            if !solid {
-                let patches = song.and_then(|t| self.patches.get(&t.source));
-                self.background = Some((key, login, style::backdrop(ctx, skin, login, patches)));
-            }
-        }
-        let eq = if self.deck.player.is_some() {
-            Some(self.deck.eq.as_ref())
-        } else {
-            self.monitor.as_ref().map(|m| m.eq.as_ref())
-        };
-        let uv = self.motion.frame(
-            ctx,
-            song.filter(|_| !login && !solid),
-            skin.top,
-            !self.deck.paused,
-            eq,
-        );
-        if let Some((_, _, image)) = self.background {
-            ctx.background().image(full, 0., image, uv, Color::WHITE);
-        }
-        if let Some((old, start, old_uv)) = self.fading {
-            let t = ((ctx.time - start) / 0.32).clamp(0., 1.) as f32;
-            if t >= 1. || self.prefs.reduce {
-                self.fading = None;
-                ctx.remove_image(old);
-            } else {
-                let alpha = 1. - t * t * (3. - 2. * t);
-                ctx.background()
-                    .image(full, 0., old, old_uv, Color::white(alpha));
-                ctx.request_repaint();
-            }
-        }
+        self.paint_background(ctx, skin, login);
         let layer = ctx.layer(Id::new("studio"), Order::Content);
         self.draw(&mut Canvas {
             c: ctx,

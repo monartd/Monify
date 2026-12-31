@@ -1,6 +1,6 @@
 use rust_glass::prelude::*;
 
-pub const COLORS: [(&str, &str); 12] = [
+pub const COLORS: [(&str, &str); 20] = [
     ("Monify", ""),
     ("Catppuccin", include_str!("../themes/catppuccin-mocha.css")),
     ("Deep Sea", include_str!("../themes/deep-sea.css")),
@@ -13,6 +13,14 @@ pub const COLORS: [(&str, &str); 12] = [
     ("Sakura", include_str!("../themes/sakura.css")),
     ("Tokyo Night", include_str!("../themes/tokyo-night.css")),
     ("True Black", include_str!("../themes/true-black.css")),
+    ("Bosphorus", include_str!("../themes/bosphorus.css")),
+    ("Carmine", include_str!("../themes/carmine.css")),
+    ("Saffron", include_str!("../themes/saffron.css")),
+    ("Orchid", include_str!("../themes/orchid.css")),
+    ("Matcha", include_str!("../themes/matcha.css")),
+    ("Cobalt", include_str!("../themes/cobalt.css")),
+    ("Copper", include_str!("../themes/copper.css")),
+    ("Glacier", include_str!("../themes/glacier.css")),
 ];
 fn property<'a>(data: &'a str, token: &str) -> Option<&'a str> {
     data.lines().map(str::trim).find_map(|s| {
@@ -40,19 +48,39 @@ pub struct Skin {
     pub side: f32,
     pub row: f32,
     pub radius: f32,
-    pub cover: f32,
+    pub surface: Color,
+    pub card: Color,
+    pub player: Color,
+    pub play: Color,
+    frame_round: f32,
+    button_round: f32,
     pub width: f32,
     pub space: f32,
     pub flat: bool,
     pub material: Material,
 }
 impl Skin {
-    pub fn custom(mut self, p: [u8; 5]) -> Self {
+    pub fn button(self, r: Rect) -> f32 {
+        r.height().min(r.width()) * 0.5 * self.button_round
+    }
+    pub fn frame(self, r: Rect) -> f32 {
+        let half = r.width().min(r.height()) * 0.5;
+        // Keep the original small corners at the default slider position.
+        let base = (half * 0.4).min(12.);
+        if self.frame_round <= 0.61 {
+            base * self.frame_round / 0.61
+        } else {
+            base + (half - base) * ((self.frame_round - 0.61) / 0.39).powi(2)
+        }
+    }
+    pub fn custom(mut self, p: [u8; 5], button_round: u8) -> Self {
         let [clear, blur, bend, shine, round] = p.map(|n| f32::from(n) / 100.);
+        self.frame_round = round;
+        self.button_round = f32::from(button_round) / 100.;
+        self.radius = round * 44.;
         if !self.flat {
-            self.radius = 4. + round * 38.;
             self.material.blur = blur * 9.;
-            self.material.tint = Some(Color::hex(0x332f41).alpha((1. - clear) * 0.72));
+            self.material.tint = Some(self.surface.alpha((1. - clear) * 0.85));
             self.material.refraction *= bend * 2.;
             self.material.outer_refraction *= bend * 2.;
             self.material.dispersion *= bend * 2.;
@@ -83,13 +111,21 @@ impl Skin {
                 .unwrap_or(d)
         };
         let css = COLORS[idx].1;
+        let accent = hue(css, "--accent", if flat { 0x45e698 } else { 0xc0adff });
+        let base = hue(css, "--bg-top", if flat { 0x111113 } else { 0x30293f });
+        let deep = hue(css, "--bg-bottom", 0x0c0c16);
+        let surface = base.lerp(deep, 0.32).lerp(accent, 0.055);
         let mut material =
             Material::REGULAR.tinted(Color::hex(0x1a1627).alpha(number("--glass-tint", 0.22)));
         material.blur = number("--blur", 28.);
         material.refraction *= number("--refraction", 1.);
         material.rim *= number("--edge-light", 1.);
         Self {
-            accent: hue(css, "--accent", if flat { 0x45e698 } else { 0xc0adff }),
+            accent,
+            surface,
+            card: base.lerp(accent, 0.34),
+            player: deep.lerp(base, 0.42),
+            play: hue(css, "--play-bg", accent.to_hex()),
             text: hue(css, "--text", 0xfaf9ff),
             muted: hue(css, "--muted", 0xb9b7cb),
             ink: hue(css, "--ink", 0x1b1033),
@@ -99,7 +135,8 @@ impl Skin {
             side: number("--library-width", 304.),
             row: number("--row-height", 48.),
             radius: number("--radius", 20.),
-            cover: number("--cover-radius", 12.),
+            frame_round: 0.61,
+            button_round: 1.,
             width: number("--cover-size", 155.),
             space: number("--cover-space", 18.),
             flat,
@@ -151,14 +188,18 @@ impl Canvas<'_> {
         let rim = (0.10 + s.material.rim * 0.17).min(0.40);
         self.gradient(r, s.radius, Color::white(0.066), Color::white(0.028));
         self.stroke(r, s.radius, Color::white(rim));
-        self.stroke(r.shrink(1.3), s.radius - 1.3, Color::white(rim * 0.23));
+        self.stroke(
+            r.shrink(1.3),
+            (s.radius - 1.3).max(0.),
+            Color::white(rim * 0.23),
+        );
     }
     pub fn glass(&mut self, r: Rect, corner: f32) {
         if !r.intersects(&self.clip) {
             return;
         }
         if self.skin.flat {
-            self.fill(r, corner, Color::hex(0x151517));
+            self.fill(r, corner, self.skin.surface);
             return;
         }
         let mut g = Glass::new(r, corner, self.skin.material).darkness(1.);
@@ -183,6 +224,14 @@ impl Canvas<'_> {
         }
         self.painter(self.clip)
             .gradient(r, k, a, b, vec2(0.85, 0.45))
+    }
+    pub fn ramp(&mut self, r: Rect, a: Color, b: Color, direction: Vec2) {
+        if r.intersects(&self.clip) {
+            self.painter(self.clip).gradient(r, 0., a, b, direction);
+        }
+    }
+    pub fn shadow(&mut self, r: Rect, k: f32, softness: f32, col: Color) {
+        self.painter(self.clip).shadow(r, k, softness, col);
     }
     pub fn line(&mut self, a: Vec2, b: Vec2, w: f32, col: Color) {
         self.painter(self.clip).line(a, b, w, col)
@@ -268,8 +317,10 @@ impl Canvas<'_> {
         if hover > 0. {
             self.fill(
                 r,
-                22.,
-                Color::white(if e.held { 0.20 } else { hover * 0.10 }),
+                self.skin.button(r),
+                self.skin
+                    .accent
+                    .alpha(if e.held { 0.20 } else { hover * 0.10 }),
             )
         }
         self.icon(
@@ -291,9 +342,9 @@ impl Canvas<'_> {
             p.accent
                 .lerp(Color::white(1.), if q.hovered { 0.22 } else { 0. })
         } else {
-            Color::white(if q.hovered { 0.175 } else { 0.08 })
+            p.card.alpha(if q.hovered { 0.79 } else { 0.46 })
         };
-        let k = r.height() * 0.5;
+        let k = p.button(r);
         self.fill(r, k, a);
         if !bright {
             self.stroke(r, k, Color::white(0.13))
@@ -302,6 +353,9 @@ impl Canvas<'_> {
         q.clicked
     }
     pub fn slider(&mut self, key: &str, r: Rect, value: f32) -> Option<f32> {
+        self.slider_mode(key, r, value, key == "manual-gain")
+    }
+    pub fn slider_mode(&mut self, key: &str, r: Rect, value: f32, live: bool) -> Option<f32> {
         let q = self.hit(key, r, true);
         let mut v = value.clamp(0., 1.);
         if (q.held || q.released)
@@ -331,15 +385,15 @@ impl Canvas<'_> {
             7.,
             Color::hex(0xf6f6f6),
         );
-        (q.released || (key == "manual-gain" && q.held && value != v)).then_some(v)
+        (q.released || (live && q.held && value != v)).then_some(v)
     }
     pub fn pill(&mut self, r: Rect, label: &str, selected: bool, gloss: bool) -> bool {
         let s = self.skin;
         let q = self.hit(("pill", label), r, false);
-        let k = r.height() / 2.;
+        let k = s.button(r);
         if gloss {
             if selected {
-                self.gradient(r, k, Color::hex(0x1388ff), Color::hex(0x0571de));
+                self.gradient(r, k, s.accent.lerp(s.text, 0.16), s.accent);
                 self.stroke(r, k, Color::white(0.27));
             } else {
                 self.glass(r, k)
@@ -349,21 +403,16 @@ impl Canvas<'_> {
                 r,
                 k,
                 if selected {
-                    s.text
+                    s.accent
                 } else {
-                    Color::white(0.105)
+                    s.card.alpha(0.5)
                 },
             )
         }
         if q.hovered {
             self.fill(r, k, Color::white(0.09))
         }
-        self.middle(
-            r,
-            label,
-            13.,
-            if selected && !gloss { s.ink } else { s.text },
-        );
+        self.middle(r, label, 13., if selected { s.ink } else { s.text });
         q.clicked
     }
     pub fn words(&mut self, text: &str, size: f32) -> f32 {
@@ -419,14 +468,14 @@ impl Canvas<'_> {
         } else {
             r.expand(hover * 1.4 - press * 2.3)
         };
-        let k = r.height() / 2.;
-        let col = if self.skin.flat {
-            self.skin.accent
-        } else {
-            self.skin.accent.lerp(Color::WHITE, 0.38)
-        };
+        let k = self.skin.button(r);
+        let col = self.skin.play;
         if hover > 0. {
-            self.fill(r.expand(3.), k + 3., col.alpha(0.16 * hover));
+            self.fill(
+                r.expand(3.),
+                self.skin.button(r.expand(3.)),
+                col.alpha(0.16 * hover),
+            );
         }
         self.painter(self.clip).gradient(
             r,
@@ -449,7 +498,7 @@ impl Canvas<'_> {
         } else {
             (0x504864, 0x1c192c)
         };
-        self.gradient(r, r.width().min(96.) * 0.15, Color::hex(a), Color::hex(b));
+        self.gradient(r, self.skin.frame(r), Color::hex(a), Color::hex(b));
         self.icon(
             r,
             r.width() * 0.42,

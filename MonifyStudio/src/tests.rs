@@ -1134,3 +1134,103 @@ fn device_errors_and_repeated_notices_do_not_stack() {
     app.events(&mut ctx);
     assert_eq!(app.last_notice, first);
 }
+
+#[test]
+fn cinema_preserves_page_queue_and_position() {
+    for (w, h, x) in [(1434, 860, 1020.), (890, 615, 624.)] {
+        let mut headless = Headless::new(w, h, 1.).unwrap();
+        let mut app = Studio::new(Prefs {
+            guest: true,
+            ..Default::default()
+        });
+        app.setup(&mut headless.ctx);
+        app.page = Page::Local;
+        app.deck.queue = vec![item(1), item(2)];
+        app.deck.current = Some(item(1));
+        app.deck.progress = 18000;
+        app.deck.paused = true;
+        step(&mut headless, &mut app, &[]);
+        click(&mut headless, &mut app, x, h as f32 - 52.);
+        assert!(app.cinema, "{w}");
+        step(&mut headless, &mut app, &[Input::Key(Key::Escape)]);
+        assert!(!app.cinema);
+        assert_eq!(app.page, Page::Local);
+        assert_eq!(app.deck.current.as_ref().unwrap().source, item(1).source);
+        assert_eq!(app.deck.queue.len(), 2);
+        assert_eq!(app.deck.progress, 18000);
+        assert!(app.deck.paused);
+    }
+}
+
+#[test]
+fn chapter_playback_matches_the_queued_id_and_preserves_metadata() {
+    let mut app = Studio::new(Prefs::default());
+    app.logged = true;
+    app.ready = true;
+    let chapter = Item {
+        source: Source::Chapter("book1".into()),
+        ..item(1)
+    };
+    app.deck.queue = vec![chapter.clone()];
+    app.play(0);
+    for id in ["other", "book1"] {
+        app.sdk(serde_json::json!({"type":"state","item":{"type":"episode","id":id,"name":"Bölüm 1"},"position":800,"paused":false}));
+        if id == "other" {
+            assert!(app.awaiting.is_some() && app.deck.current.is_none());
+        }
+    }
+    assert!(app.awaiting.is_none());
+    let now = app.deck.current.as_ref().unwrap();
+    assert_eq!(now.source, chapter.source);
+    assert_eq!(now.album, chapter.album);
+    assert_eq!(now.detail, chapter.detail);
+}
+
+#[test]
+fn appearance_controls_change_live_and_reset_without_losing_the_library() {
+    use appearance::Backdrop;
+    let mut h = Headless::new(1434, 860, 1.).unwrap();
+    let mut app = Studio::new(Prefs {
+        guest: true,
+        files: vec!["deneme.flac".into()],
+        ..Default::default()
+    });
+    app.enter(Page::Themes);
+    step(&mut h, &mut app, &[]);
+    click(&mut h, &mut app, 540., 510.);
+    assert_eq!(app.prefs.backdrop_mode(), Backdrop::Cover);
+    click(&mut h, &mut app, 960., 510.);
+    assert_eq!(app.prefs.backdrop_mode(), Backdrop::Solid);
+    let previous = app.prefs.fixed_hsv;
+    click(&mut h, &mut app, 405., 560.);
+    assert_ne!(app.prefs.fixed_hsv, previous);
+    let swatch = h.ctx.clear_color;
+    click(&mut h, &mut app, 490., 728.);
+    click(&mut h, &mut app, 677., 650.);
+    assert_ne!(h.ctx.clear_color, swatch);
+    for (expected, actual) in [0.25, 0.50, 0.51].into_iter().zip(app.prefs.fixed_hsv) {
+        assert!((expected - actual).abs() < 0.02);
+    }
+    app.enter(Page::Settings);
+    step(&mut h, &mut app, &[]);
+    for (y, target) in [(509., 1.0), (565., 0.0)] {
+        step(&mut h, &mut app, &[Input::PointerMoved(vec2(1110., y))]);
+        step(&mut h, &mut app, &[Input::PointerDown]);
+        step(
+            &mut h,
+            &mut app,
+            &[Input::PointerMoved(vec2(970. + target * 280., y))],
+        );
+        assert_eq!(app.prefs.glass[4], 100);
+        assert_eq!(app.prefs.button_round, if y == 509. { 100 } else { 0 });
+        step(&mut h, &mut app, &[Input::PointerUp]);
+    }
+    let restored: Prefs = serde_json::from_slice(&serde_json::to_vec(&app.prefs).unwrap()).unwrap();
+    assert_eq!((restored.glass[4], restored.button_round), (100, 0));
+    assert_eq!(restored.fixed_hsv, app.prefs.fixed_hsv);
+    click(&mut h, &mut app, 1190., 289.);
+    assert_eq!(app.prefs.backdrop_mode(), Backdrop::Animated);
+    assert_eq!(app.prefs.glass, Prefs::default().glass);
+    assert_eq!(app.prefs.button_round, Prefs::default().button_round);
+    assert_eq!(app.prefs.files, vec![PathBuf::from("deneme.flac")]);
+}

@@ -310,8 +310,8 @@ impl Studio {
             .as_ref()
             .map_or(self.prefs.eq, |m| !m.stopping());
         let box_r = rect(x, actions_y + 40., w, 231.);
-        u.fill(box_r, 18., Color::black(0.29));
-        u.stroke(box_r, 18., Color::white(0.15));
+        u.fill(box_r, s.radius, Color::black(0.29));
+        u.stroke(box_r, s.radius, Color::white(0.15));
         let chart = box_r.shrink2(vec2(45., 37.)).translate(vec2(5., 0.));
         let pro = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
         let bands: &[usize] = if self.prefs.pro { &pro } else { &BASIC };

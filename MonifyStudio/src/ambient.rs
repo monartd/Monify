@@ -4,32 +4,64 @@ use super::*;
 
 const N: usize = 6;
 #[derive(Clone)]
-pub(super) struct Patches([[Color; N]; N]);
+pub(super) struct Patches([[Color; N]; N], Vec<u8>);
 
 impl Patches {
+    const SIDE: u32 = 48;
+    pub const BYTES: usize = (Self::SIDE * Self::SIDE * 4) as usize + std::mem::size_of::<Self>();
+    pub fn wallpaper(&self, ctx: &mut Context, tint: Color) -> ImageId {
+        let mut pixels = self.1.clone();
+        for p in pixels.as_chunks_mut::<4>().0 {
+            let alpha = p[3] as f32 / 255.;
+            for (v, t) in p[..3].iter_mut().zip([tint.r, tint.g, tint.b]) {
+                *v = (*v as f32 * alpha * 0.27 + t * 92.) as u8;
+            }
+            p[3] = 255;
+        }
+        ctx.add_image(Self::SIDE, Self::SIDE, pixels)
+    }
     pub fn sample(image: &image::RgbaImage) -> Self {
         if image.is_empty() {
-            return Self([[Color::BLACK; N]; N]);
+            return Self(
+                [[Color::BLACK; N]; N],
+                vec![0; (Self::SIDE * Self::SIDE * 4) as usize],
+            );
         }
+        // Prepared by the cover worker, never blurred in the frame loop.
+        let side = image.width().min(image.height());
+        let crop = image::imageops::crop_imm(
+            image,
+            (image.width() - side) / 2,
+            (image.height() - side) / 2,
+            side,
+            side,
+        );
+        let small = image::imageops::thumbnail(&*crop, Self::SIDE, Self::SIDE);
+        let blurred = image::imageops::blur(&small, 1.5).into_raw();
         // Nine stratified samples per tile, independent of the cover resolution.
         let at = |i: usize, n: u32| ((2 * i + 1) as u32 * n / (6 * N) as u32).min(n - 1);
-        Self(std::array::from_fn(|y| {
-            std::array::from_fn(|x| {
-                let mut rgb = [0.; 3];
-                for j in 0..3 {
-                    for i in 0..3 {
-                        let p = image
-                            .get_pixel(at(x * 3 + i, image.width()), at(y * 3 + j, image.height()));
-                        for c in 0..3 {
-                            rgb[c] += p[c] as f32 * p[3] as f32 / (9. * 255. * 255.);
+        Self(
+            std::array::from_fn(|y| {
+                std::array::from_fn(|x| {
+                    let mut rgb = [0.; 3];
+                    for j in 0..3 {
+                        for i in 0..3 {
+                            let p = image.get_pixel(
+                                at(x * 3 + i, image.width()),
+                                at(y * 3 + j, image.height()),
+                            );
+                            for c in 0..3 {
+                                rgb[c] += p[c] as f32 * p[3] as f32 / (9. * 255. * 255.);
+                            }
                         }
                     }
-                }
-                let [r, g, b] = rgb;
-                let gain = 0.43 / r.max(g).max(b).max(0.55);
-                Color::rgb(r * gain, g * gain, b * gain)
-            })
-        }))
+                    let [r, g, b] = rgb;
+                    let gain = 0.43 / r.max(g).max(b).max(0.55);
+                    Color::rgb(r * gain, g * gain, b * gain)
+                })
+            }),
+            blurred,
+        )
     }
 
     // Smoothly blend adjacent tiles so no sharp artwork competes with labels.

@@ -26,7 +26,9 @@ pub fn defaults() -> Vec<String> {
 }
 impl Studio {
     pub fn shortcuts(&mut self, c: &mut Context) {
-        if self.editing_query || self.list_filter.is_some() || c.ime_area.is_some() {
+        if !self.cinema
+            && (self.editing_query || self.list_filter.is_some() || c.ime_area.is_some())
+        {
             return;
         }
         let Some((k, m)) = c.input.keys.first().copied() else {

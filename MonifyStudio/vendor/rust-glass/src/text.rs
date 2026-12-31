@@ -325,6 +325,8 @@ pub struct TextEngine {
     /// Family name of the interface font. Change it after
     /// [`TextEngine::add_font`] to use your own font.
     pub sans: String,
+    /// Base interface weight in CSS units. Heading weights retain emphasis.
+    pub body_weight: u16,
     /// Family name for Cyrillic runs of the interface font. Empty lets the
     /// platform fallback cover them.
     pub sans_cyrillic: String,
@@ -393,6 +395,7 @@ impl TextEngine {
             sprite_shelf: Shelf::new(SPRITE_ATLAS_SIZE),
             uploads: Vec::new(),
             title: sans.clone(),
+            body_weight: 400,
             sans,
             sans_cyrillic: String::new(),
             title_cyrillic: String::new(),
@@ -484,8 +487,33 @@ impl TextEngine {
 
     /// Lays out `text` in `style`. Results are cached.
     pub fn layout(&mut self, text: &str, style: &TextStyle) -> Rc<TextLayout> {
-        let st = style;
+        self.layout_in_family(text, style, None)
+    }
+
+    /// Checks the family's own character map, before any fallback fonts are used.
+    pub fn family_supports(&mut self, family: &str, chars: &str, weight: u16) -> bool {
+        let Some(id) = self.fonts.db().query(&fontdb::Query {
+            families: &[Family::Name(family)],
+            weight: CtWeight(weight),
+            ..Default::default()
+        }) else { return false };
+        self.fonts.get_font(id, CtWeight(weight)).is_some_and(|font| {
+            let cmap = font.as_swash().charmap();
+            chars.chars().all(|c| cmap.map(c) != 0)
+        })
+    }
+
+    pub(crate) fn layout_in_family(
+        &mut self, text: &str, st: &TextStyle, family: Option<&str>,
+    ) -> Rc<TextLayout> {
         let mut h = std::hash::DefaultHasher::new();
+        family.hash(&mut h);
+        self.body_weight.hash(&mut h);
+        self.sans.hash(&mut h);
+        self.title.hash(&mut h);
+        self.mono.hash(&mut h);
+        self.sans_cyrillic.hash(&mut h);
+        self.title_cyrillic.hash(&mut h);
         text.hash(&mut h);
         st.size.to_bits().hash(&mut h);
         st.weight.hash(&mut h);
@@ -498,12 +526,12 @@ impl TextEngine {
             (*used, *at) = (self.frame, self.time);
             return l.clone();
         }
-        let l = Rc::new(self.shape(text, st));
+        let l = Rc::new(self.shape(text, st, family));
         self.layouts.insert(key, (l.clone(), self.frame, self.time));
         l
     }
 
-    fn shape(&mut self, text: &str, st: &TextStyle) -> TextLayout {
+    fn shape(&mut self, text: &str, st: &TextStyle, override_family: Option<&str>) -> TextLayout {
         let ppp = self.ppp;
         let px = st.size * ppp;
         let line_h = (px * 1.28 * st.leading).round();
@@ -511,13 +539,13 @@ impl TextEngine {
             && st.size >= 19.0
             && matches!(st.weight, Weight::Bold | Weight::Black)
             && !self.title.is_empty();
-        let family = if st.mono {
-            self.mono.clone()
+        let family = override_family.unwrap_or(if st.mono {
+            &self.mono
         } else if display {
-            self.title.clone()
+            &self.title
         } else {
-            self.sans.clone()
-        };
+            &self.sans
+        });
         let weight = match st.weight {
             Weight::Medium => 400,
             Weight::Semibold => 700,
@@ -525,12 +553,21 @@ impl TextEngine {
             Weight::Black => 700,
             w => w.value(),
         };
-        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(weight));
+        // Keep the original hierarchy at 400. Lighter settings soften headings
+        // too, while the heaviest setting still leaves room for display titles.
+        let base = self.body_weight.clamp(100, 900);
+        let weight = match weight {
+            400 => base,
+            700 if base < 400 => base + 200,
+            800 if base < 400 => base + 300,
+            _ => (weight + base.saturating_sub(400) / 2).min(900),
+        };
+        let mut attrs = Attrs::new().family(Family::Name(family)).weight(CtWeight(weight));
         if display && st.weight == Weight::Black {
             // Spotify's large display headings use tighter tracking.
             attrs = attrs.letter_spacing(-0.04);
         }
-        let cyrillic = if st.mono {
+        let cyrillic = if st.mono || override_family.is_some() {
             ""
         } else if display {
             &self.title_cyrillic
@@ -669,10 +706,24 @@ impl TextEngine {
                 return None;
             }
             let color = matches!(img.content, SwashContent::Color);
-            let data = match img.content {
+            let mut data = match img.content {
                 SwashContent::SubpixelMask => img.data.as_chunks::<4>().0.iter().map(|c| c[1]).collect(),
                 _ => img.data,
             };
+            // Some static families ship only regular and bold. For missing
+            // intermediate faces adjust edge coverage once on atlas insertion.
+            if !color && matches!(g.weight.0, 300 | 500 | 750 | 850)
+                && let Some(weight) = self.fonts.db().face(g.font).map(|f| f.weight)
+                && weight != g.weight
+                && let Some(font) = self.fonts.get_font(g.font, g.weight)
+                && font.as_swash().variations().next().is_none()
+            {
+                let delta = (g.weight.0 as f32 - weight.0 as f32).clamp(-100., 150.) / 160.;
+                for alpha in &mut data {
+                    let a = f32::from(*alpha) / 255.;
+                    *alpha = ((a + delta * a * (1. - a)) * 255.).round() as u8;
+                }
+            }
             self.insert(color, p.width, p.height, &data, vec2(p.left as f32, -p.top as f32))
         });
         self.atlas.insert(k, entry);

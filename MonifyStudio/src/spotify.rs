@@ -108,12 +108,18 @@ fn picture(v: &Value) -> String {
     String::new()
 }
 pub fn parse(v: &Value) -> Option<Item> {
-    let item = if v["show"].is_object() && !v["type"].is_string() {
-        &v["show"]
-    } else if v["item"].is_object() {
+    // Saved shows are wrapped, saved audiobooks normally arrive directly.
+    // A full episode also has a nested show, which must not replace the episode.
+    let item = if v["item"].is_object() {
         &v["item"]
     } else if v["track"].is_object() {
         &v["track"]
+    } else if !v["type"].is_string() {
+        ["episode", "chapter", "show", "audiobook"]
+            .iter()
+            .map(|key| &v[key])
+            .find(|item| item.is_object())
+            .unwrap_or(v)
     } else {
         v
     };
@@ -153,9 +159,34 @@ pub fn parse(v: &Value) -> Option<Item> {
             detail = text(&item["publisher"]);
             Source::Show(key)
         }
-        "episode" => {
-            detail = text(&item["show"]["name"]);
-            Source::Episode(key)
+        "episode" | "chapter" => {
+            let parent = if item["type"] == "chapter" {
+                &item["audiobook"]
+            } else {
+                &item["show"]
+            };
+            if let Some(name) = parent["name"]
+                .as_str()
+                .or_else(|| item["album"]["name"].as_str())
+            {
+                detail = name.to_string();
+            }
+            if art.is_empty() {
+                art = picture(parent);
+                if art.is_empty() {
+                    art = picture(&item["album"]);
+                }
+            }
+            // Spotify can expose a chapter as a playable episode URI. Keep
+            // the URI's actual identity so SDK and Connect state match it.
+            if item["type"] == "chapter" {
+                match item["uri"].as_str().and_then(link) {
+                    Some(source @ (Source::Episode(_) | Source::Chapter(_))) => source,
+                    _ => Source::Chapter(key),
+                }
+            } else {
+                Source::Episode(key)
+            }
         }
         "audiobook" => {
             detail = item["authors"]
@@ -166,10 +197,6 @@ pub fn parse(v: &Value) -> Option<Item> {
                 .collect::<Vec<_>>()
                 .join(", ");
             Source::Book(key)
-        }
-        "chapter" => {
-            detail = text(&item["audiobook"]["name"]);
-            Source::Chapter(key)
         }
         "artist" => {
             detail = "Sanatçı".into();
@@ -234,7 +261,7 @@ fn query(feed: &Feed, offset: usize) -> Result<(Url, &'static str), String> {
         }
         Feed::Search(q, k) => {
             let (item, field) = match k {
-                Kind::All => ("track,album,artist,playlist,show", "all"),
+                Kind::All => ("track,album,artist,playlist,show,audiobook", "all"),
                 Kind::Show => ("show", "shows"),
                 Kind::Book => ("audiobook", "audiobooks"),
                 Kind::Song => ("track", "tracks"),
@@ -331,6 +358,7 @@ pub enum Action {
     Target(String),
     Saved(Source, Option<bool>),
     Play(Vec<String>),
+    Requeue(Vec<String>, u64),
     Pause,
     Resume,
     Seek(u64),
@@ -599,16 +627,23 @@ fn page(v: &Value, f: &Feed, field: &str, offset: usize) -> Result<Event, String
         return Ok(Event::Data(f.clone(), 1, vec![item], false));
     }
     if field == "all" {
-        let items = ["tracks", "artists", "albums", "playlists", "shows"]
-            .iter()
-            .flat_map(|k| {
-                v[k]["items"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(parse)
-            })
-            .collect();
+        let items = [
+            "tracks",
+            "artists",
+            "albums",
+            "playlists",
+            "shows",
+            "audiobooks",
+        ]
+        .iter()
+        .flat_map(|k| {
+            v[k]["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(parse)
+        })
+        .collect();
         return Ok(Event::Data(f.clone(), 0, items, false));
     }
     let part = if field.is_empty() { v } else { &v[field] };
@@ -735,7 +770,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
             return Ok(());
         }
         Action::State => {
-            let v = read("me/player")?;
+            let v = read("me/player?additional_types=track,episode")?;
             if v["device"]["id"] == device || v.is_null() {
                 b.send(Event::Remote(v))
             } else {
@@ -748,7 +783,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
             b.send(Event::Saved(source.clone(), value, change.is_some()));
             return Ok(());
         }
-        Action::Play(_) | Action::Resume => "play",
+        Action::Play(_) | Action::Requeue(..) | Action::Resume => "play",
         Action::Pause => "pause",
         Action::Next => "next",
         Action::Previous => "previous",
@@ -769,6 +804,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
     }
     .query(&[("device_id", device)]);
     let req = match action {
+        Action::Requeue(uris, position) => req.json(&json!({"uris":uris,"position_ms":position})),
         Action::Play(uris) => req.json(&json!({"uris":uris.iter().take(100).collect::<Vec<_>>()})),
         Action::Seek(ms) => req.query(&[("position_ms", ms)]),
         Action::Volume(p) => req.query(&[("volume_percent", p)]),
@@ -1155,6 +1191,86 @@ mod tests {
         assert!(!art_url("https://i.scdn.co.example.org/a"));
         assert!(!art_url("http://127.0.0.1/a"));
     }
+    #[test]
+    fn spoken_feeds_use_separate_library_catalog_and_collection_endpoints() {
+        for (feed, path) in [
+            (Feed::Shows, "/v1/me/shows"),
+            (Feed::Books, "/v1/me/audiobooks"),
+            (
+                Feed::Collection(Source::Show("S".into())),
+                "/v1/shows/S/episodes",
+            ),
+            (
+                Feed::Collection(Source::Book("B".into())),
+                "/v1/audiobooks/B/chapters",
+            ),
+        ] {
+            let (url, field) = query(&feed, 50).unwrap();
+            assert_eq!(url.path(), path);
+            assert!(field.is_empty());
+            assert!(url.query_pairs().any(|(k, v)| k == "offset" && v == "50"));
+        }
+        let show = json!({"id":"S","name":"S","type":"show","publisher":"Studio"});
+        let book = json!({"id":"B","name":"B","type":"audiobook","authors":[{"name":"Yazar"}]});
+        assert_eq!(parse(&json!({"show":show})), parse(&show));
+        assert_eq!(parse(&json!({"audiobook":book})), parse(&book));
+        let v = json!({"shows":{"items":[show]},"audiobooks":{"items":[book]}});
+        for (kind, source, parameter) in [
+            (Kind::Show, Source::Show("S".into()), "show"),
+            (Kind::Book, Source::Book("B".into()), "audiobook"),
+        ] {
+            let f = Feed::Search("Türkçe & English".into(), kind);
+            let (url, field) = query(&f, 0).unwrap();
+            assert_eq!(url.path(), "/v1/search");
+            assert!(
+                url.query_pairs()
+                    .any(|(k, v)| k == "type" && v == parameter)
+            );
+            assert!(
+                matches!(page(&v,&f,field,0),Ok(Event::Data(_,1,items,false)) if items[0].source == source)
+            );
+        }
+        let f = Feed::Search("Örnek".into(), Kind::All);
+        let (url, field) = query(&f, 0).unwrap();
+        assert!(
+            url.query_pairs()
+                .any(|(k, v)| k == "type" && v.split(',').any(|t| t == "audiobook"))
+        );
+        assert!(matches!(page(&v,&f,field,0),Ok(Event::Data(_,_,items,false)) if items.len()==2));
+        assert!(
+            matches!(page(&json!({"items":[]}),&Feed::Books,"",0),Ok(Event::Data(_,0,items,false)) if items.is_empty())
+        );
+        assert!(page(&json!({"error":{}}), &Feed::Shows, "", 0).is_err());
+    }
+
+    #[test]
+    fn spoken_items_respect_the_playable_uri_and_account_restrictions() {
+        let episode =
+            json!({"type":"episode","id":"EP","show":{"name":"Show","type":"show","id":"S"}});
+        let parsed = parse(&episode).unwrap();
+        assert_eq!(parsed.source, Source::Episode("EP".into()));
+        assert_eq!(parsed.detail, "Show");
+        let chapter =
+            json!({"type":"chapter","id":"C","uri":"spotify:episode:EP","is_playable":true});
+        let t = parse(&chapter).unwrap();
+        assert_eq!(t.source.uri().as_deref(), Some("spotify:episode:EP"));
+        assert!(t.playable() && t.available);
+        let locked =
+            json!({"type":"chapter","id":"X","restrictions":{"reason":"payment_required"}});
+        let unavailable = json!({"type":"episode","id":"Y","is_playable":false});
+        let f = Feed::Collection(Source::Book("B".into()));
+        let v = json!({"items":[null,locked,chapter,unavailable],"next":"more"});
+        let Event::Data(_, next, items, more) = page(&v, &f, "", 1).unwrap() else {
+            panic!()
+        };
+        assert!(more);
+        assert_eq!(next, 5);
+        assert_eq!(
+            items.iter().map(|t| t.available).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+    }
+
     #[test]
     fn search_and_new_releases_are_catalog_queries() {
         let (u, _) = query(&Feed::Search("A & B".into(), Kind::Song), 10).unwrap();

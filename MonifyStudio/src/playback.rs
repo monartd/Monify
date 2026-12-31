@@ -111,7 +111,9 @@ impl Studio {
                     && !self.ignore_stream_state(v["paused"].as_bool().unwrap_or(true)) =>
             {
                 if let Some(t) = spotify::parse(&v) {
-                    self.deck.shuffle = v["shuffle"].as_bool().unwrap_or(false);
+                    if !self.prefs.shuffle {
+                        self.deck.shuffle = v["shuffle"].as_bool().unwrap_or(false);
+                    }
                     self.deck.repeat = v["repeat"].as_u64().unwrap_or(0) as usize % 3;
                     self.playing(
                         t,
@@ -202,6 +204,16 @@ impl Studio {
         if !self.logged || self.ignore_stream_state(paused) {
             return;
         }
+        // Connect and the SDK can describe the same spoken item as an
+        // episode or a chapter. Only reconcile a matching ID from our queue.
+        if matches!(t.source, Source::Chapter(_) | Source::Episode(_))
+            && let Some(queued) = self.deck.queue.iter().find(|q| {
+                matches!((&q.source,&t.source),
+                    (Source::Chapter(a),Source::Episode(b)) | (Source::Episode(a),Source::Chapter(b)) if a==b)
+            })
+        {
+            t.source.clone_from(&queued.source);
+        }
         if let Some((source, started)) = &self.awaiting {
             if started.is_none() || *source != t.source {
                 return;
@@ -224,6 +236,9 @@ impl Studio {
             if t.art.is_empty() {
                 t.art.clone_from(&queued.art);
             }
+            if t.detail.is_empty() {
+                t.detail.clone_from(&queued.detail);
+            }
             if t.album.is_empty() {
                 t.album.clone_from(&queued.album);
             }
@@ -243,6 +258,9 @@ impl Studio {
         }
         self.deck.remote_clock = self.remote.is_some() && self.awaiting.is_none();
         self.deck.player = None;
+        if !paused && progress > 0 {
+            self.mix.heard(&t.source);
+        }
         self.deck.current = Some(t);
         self.deck.paused = paused;
         self.deck.progress = progress;

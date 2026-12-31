@@ -235,10 +235,13 @@ pub(super) fn render() -> Result<(), String> {
         ("ayarlar", Page::Settings),
         ("oynatici", Page::Devices),
         ("temalar", Page::Themes),
+        ("sinema", Page::Home),
+        ("sinema-dar", Page::Home),
+        ("renk", Page::Themes),
         ("fx", Page::Fx),
         ("dar", Page::Home),
     ] {
-        let (w, h) = if name == "dar" {
+        let (w, h) = if name.ends_with("dar") {
             (890, 615)
         } else {
             (1434, 860)
@@ -273,6 +276,15 @@ pub(super) fn render() -> Result<(), String> {
             item.source = Source::Track("example4".into());
             item.title = source(4).title;
             item.detail = source(4).detail;
+        }
+        app.cinema = name.starts_with("sinema");
+        if app.cinema {
+            app.prefs.backdrop = Some(appearance::Backdrop::Cover);
+            app.prefs.palette = 12;
+            app.deck.paused = false;
+        } else if name == "renk" {
+            app.prefs.backdrop = Some(appearance::Backdrop::Solid);
+            app.prefs.palette = 13;
         }
         app.page = page;
         for _ in 0..2 {
