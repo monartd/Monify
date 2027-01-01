@@ -949,7 +949,7 @@ mod tests {
     #[test]
     fn only_a_file_that_can_be_decoded_is_playable() {
         let path = std::env::temp_dir().join(format!("rustify-playable-{}.wav", std::process::id()));
-        let mut plays = |bytes: &[u8]| {
+        let plays = |bytes: &[u8]| {
             std::fs::write(&path, bytes).unwrap();
             playable(&path)
         };

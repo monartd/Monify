@@ -254,10 +254,12 @@ impl Studio {
         };
         let (local, can_start) = status(embedded, "Bu Mac’te çal");
         let (tab, can_open) = status(self.browser.is_some(), "Tarayıcıda aç");
-        if link(u, b, y, "Bu Mac · Monify", local) && can_start {
+        if !cfg!(windows) && link(u, b, y, "Bu Mac · Monify", local) && can_start {
             self.start_player()
         }
-        y += 55.;
+        if !cfg!(windows) {
+            y += 55.;
+        }
         if link(u, b, y, "Monify · Tarayıcı oynatıcısı", tab) && can_open {
             self.start_browser()
         }
@@ -723,6 +725,7 @@ impl Studio {
             if let Some(tab) = &self.browser {
                 tab.transition(ms)
             } else {
+                #[cfg(target_os = "macos")]
                 mac::transition(ms)
             }
         }
@@ -834,7 +837,9 @@ impl Studio {
         }
         y += 56.;
         choice!("Metin boyutu", lyric_size, &["Küçük", "Normal", "Büyük"]);
+        #[cfg(target_os = "macos")]
         check!("Japonca satırın üstünde okunuş", kana);
+        #[cfg(target_os = "macos")]
         check!("Japonca, Korece ve Çince Latin harfleriyle", latin);
         choice!("Vurgulama", highlight, &["Kelime", "Satır", "Dolgu"]);
         y = section(u, b, y + 14., "Veri ve depolama");

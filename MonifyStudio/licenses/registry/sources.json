@@ -261,5 +261,31 @@
       "https://raw.githubusercontent.com/pdeljanov/Symphonia/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE",
       "Symphonia-6d533f261-LICENSE.txt"
     ]
+  ],
+  "accesskit_windows 0.35.3": [
+    [
+      "https://raw.githubusercontent.com/AccessKit/accesskit/6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8/LICENSE-APACHE",
+      "accesskit-6d0a5fef4-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://raw.githubusercontent.com/AccessKit/accesskit/6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8/LICENSE-MIT",
+      "accesskit-6d0a5fef4-LICENSE-MIT.txt"
+    ],
+    [
+      "https://raw.githubusercontent.com/AccessKit/accesskit/6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8/LICENSE.chromium",
+      "accesskit-6d0a5fef4-LICENSE.chromium.txt"
+    ]
+  ],
+  "clipboard-win 5.5.0": [
+    [
+      "https://www.boost.org/LICENSE_1_0.txt",
+      "Boost-1.0.txt"
+    ]
+  ],
+  "spirv 0.4.0+sdk-1.4.341.0": [
+    [
+      "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
+      "rspirv-Apache.txt"
+    ]
   ]
 }

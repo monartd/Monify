@@ -1,6 +1,6 @@
 Monify · macOS arm64
 Sürüm sabitli kaynak bağlantıları ve paketlerde bulunan lisans bildirimleri.
-Yerel Rustify ve rust-glass lisansları aynı klasördeki ayrı dosyalarda bulunur.
+Rustify ve rust-glass lisansları THIRD_PARTY_LICENSES dosyasında bulunur.
 
 accesskit 0.25.2   MIT OR Apache-2.0   https://crates.io/crates/accesskit/0.25.2   https://static.crates.io/crates/accesskit/accesskit-0.25.2.crate
     https://raw.githubusercontent.com/AccessKit/accesskit/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE
@@ -23,6 +23,7 @@ arboard 3.7.0   MIT OR Apache-2.0   https://crates.io/crates/arboard/3.7.0   htt
 arrayvec 0.7.9   MIT OR Apache-2.0   https://crates.io/crates/arrayvec/0.7.9   https://static.crates.io/crates/arrayvec/arrayvec-0.7.9.crate
 ascii 1.1.0   Apache-2.0 OR MIT   https://crates.io/crates/ascii/1.1.0   https://static.crates.io/crates/ascii/ascii-1.1.0.crate
 atomic-waker 1.1.2   Apache-2.0 OR MIT   https://crates.io/crates/atomic-waker/1.1.2   https://static.crates.io/crates/atomic-waker/atomic-waker-1.1.2.crate
+autocfg 1.5.2   Apache-2.0 OR MIT   https://crates.io/crates/autocfg/1.5.2   https://static.crates.io/crates/autocfg/autocfg-1.5.2.crate
 base64 0.22.1   MIT OR Apache-2.0   https://crates.io/crates/base64/0.22.1   https://static.crates.io/crates/base64/base64-0.22.1.crate
 base64 0.23.1   MIT OR Apache-2.0   https://crates.io/crates/base64/0.23.1   https://static.crates.io/crates/base64/base64-0.23.1.crate
 bit-set 0.10.0   Apache-2.0 OR MIT   https://crates.io/crates/bit-set/0.10.0   https://static.crates.io/crates/bit-set/bit-set-0.10.0.crate
@@ -39,7 +40,9 @@ bytemuck_derive 1.12.1   Zlib OR Apache-2.0 OR MIT   https://crates.io/crates/by
 byteorder 1.5.1   Unlicense OR MIT   https://crates.io/crates/byteorder/1.5.1   https://static.crates.io/crates/byteorder/byteorder-1.5.1.crate
 byteorder-lite 0.1.0   Unlicense OR MIT   https://crates.io/crates/byteorder-lite/0.1.0   https://static.crates.io/crates/byteorder-lite/byteorder-lite-0.1.0.crate
 bytes 1.12.2   MIT   https://crates.io/crates/bytes/1.12.2   https://static.crates.io/crates/bytes/bytes-1.12.2.crate
+cc 1.15.0   MIT OR Apache-2.0   https://crates.io/crates/cc/1.15.0   https://static.crates.io/crates/cc/cc-1.15.0.crate
 cfg-if 1.0.5   MIT OR Apache-2.0   https://crates.io/crates/cfg-if/1.0.5   https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate
+cfg_aliases 0.2.2   MIT   https://crates.io/crates/cfg_aliases/0.2.2   https://static.crates.io/crates/cfg_aliases/cfg_aliases-0.2.2.crate
 chunked_transfer 1.5.0   MIT OR Apache-2.0   https://crates.io/crates/chunked_transfer/1.5.0   https://static.crates.io/crates/chunked_transfer/chunked_transfer-1.5.0.crate
 claxon 0.4.3   Apache-2.0   https://crates.io/crates/claxon/0.4.3   https://static.crates.io/crates/claxon/claxon-0.4.3.crate
 codespan-reporting 0.13.1   Apache-2.0   https://crates.io/crates/codespan-reporting/0.13.1   https://static.crates.io/crates/codespan-reporting/codespan-reporting-0.13.1.crate
@@ -74,6 +77,7 @@ errno 0.3.15   MIT OR Apache-2.0   https://crates.io/crates/errno/0.3.15   https
 extended 0.1.0   MIT   https://crates.io/crates/extended/0.1.0   https://static.crates.io/crates/extended/extended-0.1.0.crate
 fastrand 2.5.0   Apache-2.0 OR MIT   https://crates.io/crates/fastrand/2.5.0   https://static.crates.io/crates/fastrand/fastrand-2.5.0.crate
 fdeflate 0.3.7   MIT OR Apache-2.0   https://crates.io/crates/fdeflate/0.3.7   https://static.crates.io/crates/fdeflate/fdeflate-0.3.7.crate
+find-msvc-tools 0.1.18   MIT OR Apache-2.0   https://crates.io/crates/find-msvc-tools/0.1.18   https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.18.crate
 flate2 1.1.11   MIT OR Apache-2.0   https://crates.io/crates/flate2/1.1.11   https://static.crates.io/crates/flate2/flate2-1.1.11.crate
 fnv 1.0.7   Apache-2.0 / MIT   https://crates.io/crates/fnv/1.0.7   https://static.crates.io/crates/fnv/fnv-1.0.7.crate
 foldhash 0.2.0   Zlib   https://crates.io/crates/foldhash/0.2.0   https://static.crates.io/crates/foldhash/foldhash-0.2.0.crate
@@ -204,6 +208,7 @@ rustc-hash 1.1.0   Apache-2.0/MIT   https://crates.io/crates/rustc-hash/1.1.0   
 rustc-hash 2.1.5   Apache-2.0 OR MIT   https://crates.io/crates/rustc-hash/2.1.5   https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.5.crate
 rustix 1.1.6   Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT   https://crates.io/crates/rustix/1.1.6   https://static.crates.io/crates/rustix/rustix-1.1.6.crate
 rustls-pki-types 1.16.0   MIT OR Apache-2.0   https://crates.io/crates/rustls-pki-types/1.16.0   https://static.crates.io/crates/rustls-pki-types/rustls-pki-types-1.16.0.crate
+rustversion 1.0.23   MIT OR Apache-2.0   https://crates.io/crates/rustversion/1.0.23   https://static.crates.io/crates/rustversion/rustversion-1.0.23.crate
 ryu 1.0.23   Apache-2.0 OR BSL-1.0   https://crates.io/crates/ryu/1.0.23   https://static.crates.io/crates/ryu/ryu-1.0.23.crate
 scopeguard 1.2.0   MIT OR Apache-2.0   https://crates.io/crates/scopeguard/1.2.0   https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate
 security-framework 3.7.0   MIT OR Apache-2.0   https://crates.io/crates/security-framework/3.7.0   https://static.crates.io/crates/security-framework/security-framework-3.7.0.crate
@@ -215,6 +220,7 @@ serde_derive 1.0.230   MIT OR Apache-2.0   https://crates.io/crates/serde_derive
 serde_json 1.0.157   MIT OR Apache-2.0   https://crates.io/crates/serde_json/1.0.157   https://static.crates.io/crates/serde_json/serde_json-1.0.157.crate
 serde_urlencoded 0.7.1   MIT/Apache-2.0   https://crates.io/crates/serde_urlencoded/0.7.1   https://static.crates.io/crates/serde_urlencoded/serde_urlencoded-0.7.1.crate
 sha2 0.10.9   MIT OR Apache-2.0   https://crates.io/crates/sha2/0.10.9   https://static.crates.io/crates/sha2/sha2-0.10.9.crate
+shlex 2.0.1   MIT OR Apache-2.0   https://crates.io/crates/shlex/2.0.1   https://static.crates.io/crates/shlex/shlex-2.0.1.crate
 simd-adler32 0.3.10   MIT   https://crates.io/crates/simd-adler32/0.3.10   https://static.crates.io/crates/simd-adler32/simd-adler32-0.3.10.crate
 simdutf8 0.1.5   MIT OR Apache-2.0   https://crates.io/crates/simdutf8/0.1.5   https://static.crates.io/crates/simdutf8/simdutf8-0.1.5.crate
 skrifa 0.40.0   MIT OR Apache-2.0   https://crates.io/crates/skrifa/0.40.0   https://static.crates.io/crates/skrifa/skrifa-0.40.0.crate
@@ -287,6 +293,7 @@ url 2.5.9   MIT OR Apache-2.0   https://crates.io/crates/url/2.5.9   https://sta
 utf8_iter 1.1.0   Apache-2.0 OR MIT   https://crates.io/crates/utf8_iter/1.1.0   https://static.crates.io/crates/utf8_iter/utf8_iter-1.1.0.crate
 utf_types 1.0.0   Apache-2.0 OR MIT   https://crates.io/crates/utf_types/1.0.0   https://static.crates.io/crates/utf_types/utf_types-1.0.0.crate
 uuid 1.29.3   Apache-2.0 OR MIT   https://crates.io/crates/uuid/1.29.3   https://static.crates.io/crates/uuid/uuid-1.29.3.crate
+version_check 0.9.5   MIT/Apache-2.0   https://crates.io/crates/version_check/0.9.5   https://static.crates.io/crates/version_check/version_check-0.9.5.crate
 want 0.3.2   MIT   https://crates.io/crates/want/0.3.2   https://static.crates.io/crates/want/want-0.3.2.crate
 wgpu 30.0.2   MIT OR Apache-2.0   https://crates.io/crates/wgpu/30.0.2   https://static.crates.io/crates/wgpu/wgpu-30.0.2.crate
 wgpu-core 30.0.2   MIT OR Apache-2.0   https://crates.io/crates/wgpu-core/30.0.2   https://static.crates.io/crates/wgpu-core/wgpu-core-30.0.2.crate
@@ -313,7 +320,7 @@ zune-core 0.5.5   MIT OR Apache-2.0 OR Zlib   https://crates.io/crates/zune-core
 zune-jpeg 0.5.17   MIT OR Apache-2.0 OR Zlib   https://crates.io/crates/zune-jpeg/0.5.17   https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.17.crate
 
 ------------------------------------------------------------------------
-accesskit 0.25.2 (accesskit-f30262225-LICENSE-APACHE.txt), accesskit_consumer 0.39.3 (accesskit-6d0a5fef4-LICENSE-APACHE.txt), accesskit_macos 0.27.3 (accesskit-6d0a5fef4-LICENSE-APACHE.txt), accesskit_winit 0.34.3 (accesskit-6d0a5fef4-LICENSE-APACHE.txt), itoa 1.0.19 (LICENSE-APACHE), libc 0.2.191 (LICENSE-APACHE), litrs 1.1.0 (LICENSE-APACHE), mach2 0.6.0 (LICENSE-APACHE), proc-macro2 1.0.107 (LICENSE-APACHE), quote 1.0.47 (LICENSE-APACHE), rustc-hash 2.1.5 (LICENSE-APACHE), ryu 1.0.23 (LICENSE-APACHE), serde 1.0.230 (LICENSE-APACHE), serde_core 1.0.230 (LICENSE-APACHE), serde_derive 1.0.230 (LICENSE-APACHE), serde_json 1.0.157 (LICENSE-APACHE), serde_urlencoded 0.7.1 (LICENSE-APACHE), syn 2.0.119 (LICENSE-APACHE), syn 3.0.10 (LICENSE-APACHE), thiserror 2.0.21 (LICENSE-APACHE), thiserror-impl 2.0.21 (LICENSE-APACHE), unicode-ident 1.0.27 (LICENSE-APACHE)
+accesskit 0.25.2 (accesskit-f30262225-LICENSE-APACHE.txt), accesskit_consumer 0.39.3 (accesskit-6d0a5fef4-LICENSE-APACHE.txt), accesskit_macos 0.27.3 (accesskit-6d0a5fef4-LICENSE-APACHE.txt), accesskit_winit 0.34.3 (accesskit-6d0a5fef4-LICENSE-APACHE.txt), itoa 1.0.19 (LICENSE-APACHE), libc 0.2.191 (LICENSE-APACHE), litrs 1.1.0 (LICENSE-APACHE), mach2 0.6.0 (LICENSE-APACHE), proc-macro2 1.0.107 (LICENSE-APACHE), quote 1.0.47 (LICENSE-APACHE), rustc-hash 2.1.5 (LICENSE-APACHE), rustversion 1.0.23 (LICENSE-APACHE), ryu 1.0.23 (LICENSE-APACHE), serde 1.0.230 (LICENSE-APACHE), serde_core 1.0.230 (LICENSE-APACHE), serde_derive 1.0.230 (LICENSE-APACHE), serde_json 1.0.157 (LICENSE-APACHE), serde_urlencoded 0.7.1 (LICENSE-APACHE), syn 2.0.119 (LICENSE-APACHE), syn 3.0.10 (LICENSE-APACHE), thiserror 2.0.21 (LICENSE-APACHE), thiserror-impl 2.0.21 (LICENSE-APACHE), unicode-ident 1.0.27 (LICENSE-APACHE)
 
 Apache License
                         Version 2.0, January 2004
@@ -493,7 +500,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ------------------------------------------------------------------------
-accesskit 0.25.2 (accesskit-f30262225-LICENSE-MIT.txt), accesskit_consumer 0.39.3 (accesskit-6d0a5fef4-LICENSE-MIT.txt), accesskit_macos 0.27.3 (accesskit-6d0a5fef4-LICENSE-MIT.txt), accesskit_winit 0.34.3 (accesskit-6d0a5fef4-LICENSE-MIT.txt), adler2 2.0.1 (LICENSE-MIT), atomic-waker 1.1.2 (LICENSE-MIT), displaydoc 0.2.7 (LICENSE-MIT), fastrand 2.5.0 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), lazy_static 1.5.1 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), pin-project-lite 0.2.19 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT), rustc-hash 1.1.0 (LICENSE-MIT), rustc-hash 2.1.5 (LICENSE-MIT), rustix 1.1.6 (LICENSE-MIT), serde 1.0.230 (LICENSE-MIT), serde_core 1.0.230 (LICENSE-MIT), serde_derive 1.0.230 (LICENSE-MIT), serde_json 1.0.157 (LICENSE-MIT), smol_str 0.2.2 (LICENSE-MIT), smol_str 0.3.7 (LICENSE-MIT), syn 2.0.119 (LICENSE-MIT), syn 3.0.10 (LICENSE-MIT), thiserror 2.0.21 (LICENSE-MIT), thiserror-impl 2.0.21 (LICENSE-MIT), unicode-ident 1.0.27 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT)
+accesskit 0.25.2 (accesskit-f30262225-LICENSE-MIT.txt), accesskit_consumer 0.39.3 (accesskit-6d0a5fef4-LICENSE-MIT.txt), accesskit_macos 0.27.3 (accesskit-6d0a5fef4-LICENSE-MIT.txt), accesskit_winit 0.34.3 (accesskit-6d0a5fef4-LICENSE-MIT.txt), adler2 2.0.1 (LICENSE-MIT), atomic-waker 1.1.2 (LICENSE-MIT), displaydoc 0.2.7 (LICENSE-MIT), fastrand 2.5.0 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), lazy_static 1.5.1 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), pin-project-lite 0.2.19 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT), rustc-hash 1.1.0 (LICENSE-MIT), rustc-hash 2.1.5 (LICENSE-MIT), rustix 1.1.6 (LICENSE-MIT), rustversion 1.0.23 (LICENSE-MIT), serde 1.0.230 (LICENSE-MIT), serde_core 1.0.230 (LICENSE-MIT), serde_derive 1.0.230 (LICENSE-MIT), serde_json 1.0.157 (LICENSE-MIT), smol_str 0.2.2 (LICENSE-MIT), smol_str 0.3.7 (LICENSE-MIT), syn 2.0.119 (LICENSE-MIT), syn 3.0.10 (LICENSE-MIT), thiserror 2.0.21 (LICENSE-MIT), thiserror-impl 2.0.21 (LICENSE-MIT), unicode-ident 1.0.27 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT)
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -977,7 +984,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-arrayvec 0.7.9 (LICENSE-APACHE), atomic-waker 1.1.2 (LICENSE-APACHE), base64 0.22.1 (LICENSE-APACHE), base64 0.23.1 (LICENSE-APACHE), bitflags 1.3.2 (LICENSE-APACHE), bitflags 2.13.2 (LICENSE-APACHE), cfg-if 1.0.5 (LICENSE-APACHE), chunked_transfer 1.5.0 (LICENSE-APACHE), core-foundation 0.10.1 (LICENSE-APACHE), core-foundation 0.9.4 (LICENSE-APACHE), core-foundation-sys 0.8.7 (LICENSE-APACHE), core-graphics 0.23.2 (LICENSE-APACHE), core-graphics-types 0.1.3 (LICENSE-APACHE), coreaudio-rs 0.14.2 (LICENSE-APACHE), displaydoc 0.2.7 (LICENSE-APACHE), equivalent 1.0.3 (LICENSE-APACHE), errno 0.3.15 (LICENSE-APACHE), fastrand 2.5.0 (LICENSE-APACHE), flate2 1.1.11 (LICENSE-APACHE), fnv 1.0.7 (LICENSE-APACHE), form_urlencoded 1.2.3 (LICENSE-APACHE), hashbrown 0.17.2 (LICENSE-APACHE), httparse 1.10.1 (LICENSE-APACHE), hyper-tls 0.6.0 (LICENSE-APACHE), idna 1.1.0 (LICENSE-APACHE), idna_adapter 1.2.2 (LICENSE-APACHE), indexmap 2.15.0 (LICENSE-APACHE), lazy_static 1.5.1 (LICENSE-APACHE), lock_api 0.4.14 (LICENSE-APACHE), log 0.4.35 (LICENSE-APACHE), mime 0.3.18 (LICENSE-APACHE), num-traits 0.2.19 (LICENSE-APACHE), once_cell 1.21.4 (LICENSE-APACHE), parking_lot 0.12.5 (LICENSE-APACHE), parking_lot_core 0.9.12 (LICENSE-APACHE), percent-encoding 2.3.2 (LICENSE-APACHE), png 0.18.1 (LICENSE-APACHE), pollster 1.0.3 (LICENSE-APACHE), profiling 1.0.18 (profiling-827155117-LICENSE-APACHE.txt), rustc-hash 1.1.0 (LICENSE-APACHE), rustix 1.1.6 (LICENSE-APACHE), scopeguard 1.2.0 (LICENSE-APACHE), security-framework 3.7.0 (LICENSE-APACHE), security-framework-sys 2.17.0 (LICENSE-APACHE), smallvec 1.16.7 (LICENSE-APACHE), smol_str 0.2.2 (LICENSE-APACHE), smol_str 0.3.7 (LICENSE-APACHE), socket2 0.6.7 (LICENSE-APACHE), stable_deref_trait 1.2.1 (LICENSE-APACHE), swash 0.2.11 (LICENSE-APACHE), system-configuration 0.8.0 (LICENSE-APACHE), system-configuration-sys 0.6.0 (LICENSE-APACHE), tempfile 3.27.0 (LICENSE-APACHE), tiny_http 0.12.0 (LICENSE-APACHE), ttf-parser 0.25.1 (LICENSE-APACHE), unicode-bidi 0.3.18 (LICENSE-APACHE), unicode-segmentation 1.14.0 (LICENSE-APACHE), unicode-width 0.2.3 (LICENSE-APACHE), url 2.5.9 (LICENSE-APACHE), uuid 1.29.3 (LICENSE-APACHE), yazi 0.2.2 (LICENSE-APACHE), zeno 0.3.3 (LICENSE-APACHE)
+arrayvec 0.7.9 (LICENSE-APACHE), atomic-waker 1.1.2 (LICENSE-APACHE), autocfg 1.5.2 (LICENSE-APACHE), base64 0.22.1 (LICENSE-APACHE), base64 0.23.1 (LICENSE-APACHE), bitflags 1.3.2 (LICENSE-APACHE), bitflags 2.13.2 (LICENSE-APACHE), cc 1.15.0 (LICENSE-APACHE), cfg-if 1.0.5 (LICENSE-APACHE), chunked_transfer 1.5.0 (LICENSE-APACHE), core-foundation 0.10.1 (LICENSE-APACHE), core-foundation 0.9.4 (LICENSE-APACHE), core-foundation-sys 0.8.7 (LICENSE-APACHE), core-graphics 0.23.2 (LICENSE-APACHE), core-graphics-types 0.1.3 (LICENSE-APACHE), coreaudio-rs 0.14.2 (LICENSE-APACHE), displaydoc 0.2.7 (LICENSE-APACHE), equivalent 1.0.3 (LICENSE-APACHE), errno 0.3.15 (LICENSE-APACHE), fastrand 2.5.0 (LICENSE-APACHE), find-msvc-tools 0.1.18 (LICENSE-APACHE), flate2 1.1.11 (LICENSE-APACHE), fnv 1.0.7 (LICENSE-APACHE), form_urlencoded 1.2.3 (LICENSE-APACHE), hashbrown 0.17.2 (LICENSE-APACHE), httparse 1.10.1 (LICENSE-APACHE), hyper-tls 0.6.0 (LICENSE-APACHE), idna 1.1.0 (LICENSE-APACHE), idna_adapter 1.2.2 (LICENSE-APACHE), indexmap 2.15.0 (LICENSE-APACHE), lazy_static 1.5.1 (LICENSE-APACHE), lock_api 0.4.14 (LICENSE-APACHE), log 0.4.35 (LICENSE-APACHE), mime 0.3.18 (LICENSE-APACHE), num-traits 0.2.19 (LICENSE-APACHE), once_cell 1.21.4 (LICENSE-APACHE), parking_lot 0.12.5 (LICENSE-APACHE), parking_lot_core 0.9.12 (LICENSE-APACHE), percent-encoding 2.3.2 (LICENSE-APACHE), png 0.18.1 (LICENSE-APACHE), pollster 1.0.3 (LICENSE-APACHE), profiling 1.0.18 (profiling-827155117-LICENSE-APACHE.txt), rustc-hash 1.1.0 (LICENSE-APACHE), rustix 1.1.6 (LICENSE-APACHE), scopeguard 1.2.0 (LICENSE-APACHE), security-framework 3.7.0 (LICENSE-APACHE), security-framework-sys 2.17.0 (LICENSE-APACHE), smallvec 1.16.7 (LICENSE-APACHE), smol_str 0.2.2 (LICENSE-APACHE), smol_str 0.3.7 (LICENSE-APACHE), socket2 0.6.7 (LICENSE-APACHE), stable_deref_trait 1.2.1 (LICENSE-APACHE), swash 0.2.11 (LICENSE-APACHE), system-configuration 0.8.0 (LICENSE-APACHE), system-configuration-sys 0.6.0 (LICENSE-APACHE), tempfile 3.27.0 (LICENSE-APACHE), tiny_http 0.12.0 (LICENSE-APACHE), ttf-parser 0.25.1 (LICENSE-APACHE), unicode-bidi 0.3.18 (LICENSE-APACHE), unicode-segmentation 1.14.0 (LICENSE-APACHE), unicode-width 0.2.3 (LICENSE-APACHE), url 2.5.9 (LICENSE-APACHE), uuid 1.29.3 (LICENSE-APACHE), version_check 0.9.5 (LICENSE-APACHE), yazi 0.2.2 (LICENSE-APACHE), zeno 0.3.3 (LICENSE-APACHE)
 
 Apache License
                         Version 2.0, January 2004
@@ -1465,6 +1472,35 @@ limitations under the License.
 
 Copyright (c) 2016 Alex Crichton
 Copyright (c) 2017 The Tokio Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+autocfg 1.5.2 (LICENSE-MIT)
+
+Copyright (c) 2018 Josh Stone
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2312,7 +2348,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-cfg-if 1.0.5 (LICENSE-MIT), socket2 0.6.7 (LICENSE-MIT)
+cc 1.15.0 (LICENSE-MIT), cfg-if 1.0.5 (LICENSE-MIT), find-msvc-tools 0.1.18 (LICENSE-MIT), socket2 0.6.7 (LICENSE-MIT)
 
 Copyright (c) 2014 Alex Crichton
 
@@ -2339,6 +2375,49 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+cfg_aliases 0.2.2 (LICENSE)
+
+MIT License
+
+Copyright (c) 2020 Katharos Technology
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+cfg_aliases 0.2.2 (NOTICES.md)
+
+# 3rd Party Notices
+
+The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::target_cfg!`] macro which is under the following license:
+
+[`tectonic_cfg_support::target_cfg!`]: https://github.com/tectonic-typesetting/tectonic/blob/f2439b936470ad27bdf92882064bc4702ee01899/cfg_support/src/lib.rs#L166
+
+    tectonic_cfg_support is licensed under the MIT License.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the “Software”), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+---
 
 ------------------------------------------------------------------------
 chunked_transfer 1.5.0 (LICENSE-MIT)
@@ -9148,6 +9227,48 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
+shlex 2.0.1 (LICENSE-APACHE)
+
+Copyright 2015 Nicholas Allegra (comex).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+------------------------------------------------------------------------
+shlex 2.0.1 (LICENSE-MIT)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Nicholas Allegra (comex).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------------------
 simd-adler32 0.3.10 (LICENSE.md)
 
 MIT License
@@ -10669,6 +10790,29 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+version_check 0.9.5 (LICENSE-MIT)
+
+The MIT License (MIT)
+Copyright (c) 2017-2018 Sergio Benitez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 want 0.3.2 (LICENSE)

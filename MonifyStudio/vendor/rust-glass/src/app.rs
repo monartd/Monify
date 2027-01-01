@@ -145,6 +145,9 @@ pub trait App {
     fn close_requested(&mut self, _ctx: &mut Context) -> bool {
         true
     }
+    /// A media key pressed in the focused Windows window.
+    #[cfg(windows)]
+    fn media_key(&mut self, _n: i32) {}
     /// Called once with the window, after it is created and before it is
     /// shown. It gives the platform handle for calls rust-glass does not make
     /// itself, through `winit::raw_window_handle::HasWindowHandle`.
@@ -1354,6 +1357,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }));
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                #[cfg(windows)]
+                if !event.repeat {
+                    use winit::keyboard::{Key as LogicalKey,NamedKey};
+                    match event.logical_key {
+                        LogicalKey::Named(NamedKey::MediaPlayPause)=>self.app.media_key(0),
+                        LogicalKey::Named(NamedKey::MediaTrackPrevious)=>self.app.media_key(1),
+                        LogicalKey::Named(NamedKey::MediaTrackNext)=>self.app.media_key(2),
+                        _=>()
+                    }
+                }
                 // A whole chord may arrive between redraws. Use the most
                 // recent queued modifiers, not just the previous frame.
                 let m = self.events.iter().rev().find_map(|e| match e {

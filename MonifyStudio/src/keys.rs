@@ -21,8 +21,17 @@ pub fn defaults() -> Vec<String> {
         "Space", "⌘←", "⌘→", "⇧←", "⇧→", "⌘↑", "⌘↓", "L", "Q", "⌘K", "⌥←", "⌥→", "F11", "⌘⇧M",
     ]
     .iter()
-    .map(|s| s.to_string())
+    .map(|s| display_chord(s))
     .collect()
+}
+fn display_chord(s: &str) -> String {
+    if cfg!(windows) {
+        s.replace('⌘', "Ctrl+")
+            .replace('⌥', "Alt+")
+            .replace('⇧', "Shift+")
+    } else {
+        s.into()
+    }
 }
 impl Studio {
     pub fn shortcuts(&mut self, c: &mut Context) {
@@ -46,11 +55,12 @@ impl Studio {
         let chord = format!(
             "{}{}{}{}{}",
             if m.command { "⌘" } else { "" },
-            if m.ctrl { "⌃" } else { "" },
+            if !cfg!(windows) && m.ctrl { "⌃" } else { "" },
             if m.alt { "⌥" } else { "" },
             if m.shift { "⇧" } else { "" },
             name
         );
+        let chord = display_chord(&chord);
         if let Some(i) = self.capture.take() {
             c.input.take_key(k);
             if k != Key::Escape {

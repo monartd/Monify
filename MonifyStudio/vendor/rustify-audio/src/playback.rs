@@ -762,16 +762,18 @@ impl Output {
             .and_then(|id| host.device_by_id(&id))
             .or_else(|| host.default_output_device())
             .ok_or("audio output device unavailable")?;
-        let mut config = device
+        let config = device
             .default_output_config()
             .map_err(|e| format!("default output config: {e}"))?
             .config();
         #[cfg(target_os = "windows")]
-        {
+        let config = {
+            let mut config = config;
             // Shared-mode WASAPI otherwise queues only one device period (~10 ms). Extra
             // slack keeps late callbacks from reaching the speakers while the PC is busy.
             config.buffer_size = cpal::BufferSize::Fixed(((config.sample_rate as u64 * 80 / 1000) as u32).max(1));
-        }
+            config
+        };
         Ok(Self::Device(device, config))
     }
 

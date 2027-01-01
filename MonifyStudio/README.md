@@ -1,6 +1,12 @@
-# Monify 0.4.0
+# Monify 0.5.0
 
-Apple Silicon Mac için Türkçe müzik uygulaması. Uygulamanın yeni adı Monify. Önceki Studio sürümünün ayarları ve kayıtlı oturumu korunur.
+Windows x64 ve Apple Silicon Mac için Türkçe müzik uygulaması. Önceki macOS Studio sürümünün ayarları ve kayıtlı oturumu korunur.
+
+## Windows
+
+[Kurulum, güncelleme, kısayollar ve testler](docs/WINDOWS.md) · [Dağıtım incelemesi](docs/DISTRIBUTION.md) · [Özel lisans](LICENSE) · [Üçüncü taraf bildirimleri](THIRD_PARTY_LICENSES)
+
+[Windows x64 kurucusunu indir](https://github.com/monartd/Monify/releases/download/v0.5.0/Monify-Setup-x64.exe). Spotify yayını Monify tarayıcı sekmesini, yerel dosyalar Windows ses çıkışını kullanır. Aşağıdaki WebKit, Anahtar Zinciri ve sistem sesi yönergeleri macOS içindir.
 
 ## Sinema ve görünüm
 
@@ -120,5 +126,5 @@ Uygulama testleri varsayılan çıkışa sessizlik gönderir ve Anahtar Zinciri�
 [İnceleme](docs/RUSTIFY-INCELEME.md) ve [Rustify envanteri](docs/rustify-paketler.csv) referans projeye aittir. [Monify bağımlılıkları](docs/monify-paketler.csv), [lisans ifadeleri](docs/monify-lisanslar.tsv) ve [macOS bildirimleri](licenses/Cargo-macOS.txt) bu uygulamaya aittir. scripts/notices.py yüklü Cargo bağımlılıklarından bildirim dosyasını yeniden üretir.
 
 - [Rustify 0.2.1](https://github.com/Davidonchik/rustify/releases/tag/v0.2.1) kaynaklarından vendor/rustify-audio ve themes altındaki CSS dosyaları [MIT](licenses/Rustify-MIT.txt) koşullarıyla eklendi. Harici ses dosyalarına bağlı dört upstream testi ve onlara özel yardımcılar çıkarıldı. Kalan ses işleme kodu bu sürümden geliyor. Symphonia için crates.io sürümü kullanılıyor. Yerel test sinyalleri dağıtımın parçası değil.
-- Aynı sürümün vendor/rust-glass kopyası [MIT](licenses/rust-glass-MIT.txt) veya [Apache-2.0](licenses/rust-glass-Apache.txt) lisanslı. Yazı tipleri sistemden gelir. Monify simgesinde siyah plak üzerinde beş neon kırmızı ekolayzer çubuğu bulunur.
+- Aynı sürümün vendor/rust-glass kopyası [MIT](licenses/rust-glass-MIT.txt) veya [Apache-2.0](licenses/rust-glass-Apache.txt) lisanslı. Windows paketinde Inter (SIL OFL 1.1) bulunur. Diğer yazı tipleri sistemden gelir. Monify simgesinde siyah plak üzerinde beş neon kırmızı ekolayzer çubuğu bulunur.
 - Arayüz ve uygulama mantığı Monify’a ait. Spotify AB ile resmî bir ilişkisi yoktur. Spotify içerik koruma bileşenleri, bağımsız Spotify ses çözümü, çevrimdışı Spotify indirmeleri, DJ, Canvas, şarkı sözü kaynakları, Discord, 39 dil ve diğer işletim sistemi sürümleri bu pakete dahil değil. Herhangi bir mağaza veya dağıtım için onay alınmadı. [Spotify platform politikası](https://developer.spotify.com/policy) ayrıca geçerlidir.

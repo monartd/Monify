@@ -57,6 +57,7 @@ impl Studio {
 
     // Monitoring is session-only. Neither loading saved preferences nor
     // switching sources may start a tap. macOS handles its own permission.
+    #[cfg(any(test, target_os = "macos"))]
     pub(super) fn toggle_output(&mut self, start: fn(EqConfig) -> output::Monitor) {
         if self.monitor.is_some() {
             self.stop_monitor();
@@ -224,19 +225,20 @@ impl Studio {
         }
         let power = rect(x + w - 96., y + 4., 96., 36.);
         let monitoring = self.monitor.is_some();
-        let local = self.deck.player.is_some() || preview;
+        let local = self.deck.player.is_some() || preview || (cfg!(windows) && !online);
         let external = !local && self.remote.is_some() && !monitoring;
         let active = self
             .monitor
             .as_ref()
             .map_or(local && self.prefs.eq, |m| !m.stopping());
-        if external {
+        if external || (cfg!(windows) && online) {
             u.middle(power, "Devre dışı", 13., s.muted);
         } else if u.button(power, if active { "Etkin" } else { "Devre dışı" }, active) {
             if local && !monitoring {
                 self.prefs.eq = !self.prefs.eq;
                 changed = true;
             } else {
+                #[cfg(target_os = "macos")]
                 self.toggle_output(output::Monitor::start);
             }
             u.c.request_repaint();
@@ -256,6 +258,8 @@ impl Studio {
             lang::tr("Duraklatma bekleniyor…")
         } else if external {
             lang::tr("Uzak cihaz · EQ uygulanamaz")
+        } else if cfg!(windows) && online {
+            "Tarayıcı yayınına EQ uygulanamaz. Yerel bir dosya seç."
         } else if !local {
             lang::tr("Açıldığında diğer uygulamaların sesi de etkilenir.")
         } else {

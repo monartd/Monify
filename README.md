@@ -1,6 +1,18 @@
 # Monify
 
-Monify is a Rust music player for Apple Silicon Macs. It supports Spotify Connect, an optional Web Playback SDK player and local audio playback.
+Monify is a Rust music player for Windows x64 and Apple Silicon Macs. It supports local playback and Spotify Connect.
+
+## Monify 0.5.0 for Windows
+
+[Download the Windows installer](https://github.com/monartd/Monify/releases/download/v0.5.0/Monify-Setup-x64.exe) · [Release notes and SHA-256](https://github.com/monartd/Monify/releases/tag/v0.5.0) · [Installation guide](MonifyStudio/docs/WINDOWS.md)
+
+- Install for the current user with a Start menu shortcut and an optional desktop shortcut.
+- Check for stable GitHub releases on startup. Choose **Güncelle** to download, verify and restart. The player keeps settings and starts normally offline.
+- Use local files with WASAPI, EQ and effects. Spotify playback requires Premium and an open Monify browser tab on Windows.
+
+The installer is unsigned. Installation and upgrade tests ran under Wine on Apple Silicon. Native Windows hardware and live Spotify playback remain unverified. See the [test and distribution review](MonifyStudio/docs/DISTRIBUTION.md).
+
+Monify's original code is [proprietary](LICENSE). [Third-party terms](MonifyStudio/THIRD_PARTY_LICENSES) apply separately.
 
 ## Monify 0.4.0 for macOS
 

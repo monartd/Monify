@@ -381,10 +381,10 @@ mod tests {
     fn a_long_list_opens_at_what_is_selected() {
         let names: Vec<String> = (0..40).map(|i| format!("Item {i}")).collect();
         let options: Vec<&str> = names.iter().map(String::as_str).collect();
-        let (mut ctx, mut selected) = (Context::new(), 0);
+        let mut ctx = Context::new();
         ctx.set_accessibility(true);
         for want in [0, 20, 39] {
-            selected = want;
+            let mut selected = want;
             let mut frames = |ctx: &mut Context, events: &[Event]| {
                 for ev in events {
                     ctx.begin_frame(vec2(400.0, 400.0), 1.0, ctx.time + 1.0 / 60.0, std::slice::from_ref(ev));

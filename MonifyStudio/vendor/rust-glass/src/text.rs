@@ -358,6 +358,12 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // The host can measure text before App::setup (empty Windows font store).
+        #[cfg(windows)]
+        {
+            db.load_font_data(include_bytes!("../../../assets/Inter.ttf").to_vec());
+            db.set_sans_serif_family("Inter");
+        }
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =

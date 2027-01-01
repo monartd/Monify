@@ -74,7 +74,10 @@ mod tests {
     #[test]
     fn typography_persists_and_reuses_only_matching_layouts() {
         let legacy: Prefs = serde_json::from_str(r#"{"font":3}"#).unwrap();
-        assert_eq!(FONTS[legacy.font], "Menlo");
+        assert_eq!(
+            FONTS[legacy.font],
+            if cfg!(windows) { "Consolas" } else { "Menlo" }
+        );
         assert_eq!(legacy.font_weight, 1);
         let mut ctx = Context::new();
         let style = TextStyle::new(15.);

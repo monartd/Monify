@@ -144,7 +144,10 @@ impl Studio {
             .partition_point(|r| r.time <= ms)
             .checked_sub(1);
         let size = [17., 23., 30.][self.prefs.lyric_size];
-        let kana_enabled = self.prefs.kana && self.lyrics.japanese && !self.prefs.latin;
+        let kana_enabled = cfg!(target_os = "macos")
+            && self.prefs.kana
+            && self.lyrics.japanese
+            && !self.prefs.latin;
         let height = size * 1.65;
         let bottom = |i: usize, row: &Row| {
             y + if kana_enabled {
@@ -168,9 +171,17 @@ impl Studio {
             let kana = row.east && kana_enabled;
             let time = row.time;
             let mut text = row.text.as_str();
-            if row.east && (kana || self.prefs.latin) {
+            if cfg!(target_os = "macos") && row.east && (kana || self.prefs.latin) {
                 let reading = self.lyrics.readings.entry((i, kana)).or_insert_with(|| {
-                    mac::reading(text, self.lyrics.japanese, kana).unwrap_or_else(|| text.into())
+                    #[cfg(windows)]
+                    {
+                        text.into()
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        mac::reading(text, self.lyrics.japanese, kana)
+                            .unwrap_or_else(|| text.into())
+                    }
                 });
                 if kana {
                     u.text(

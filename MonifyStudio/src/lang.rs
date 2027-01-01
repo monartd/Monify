@@ -17,6 +17,19 @@ pub fn set(i: usize) {
     LANG.set(i)
 }
 pub fn tr(t: &str) -> &str {
+    #[cfg(windows)]
+    let t = match t {
+        "Bu Mac" => "Bu bilgisayar",
+        "Bu Mac · Monify" => "Monify",
+        "Yerel dosyalar bu Mac’te çalar." => "Yerel dosyalar bu bilgisayarda çalar.",
+        "Spotify Premium ile doğrudan bu Mac’te dinle." => {
+            "Spotify Premium ile tarayıcıdan dinle."
+        }
+        "Tarayıcıda onay verdikten sonra Monify oturumunu bu Mac’te saklar." => {
+            "Monify oturumunu Windows Kimlik Bilgileri Yöneticisi’nde saklar."
+        }
+        _ => t,
+    };
     let i = LANG.get();
     if i == 0 {
         return t;

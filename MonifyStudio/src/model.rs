@@ -133,8 +133,11 @@ pub enum Event {
     Data(Feed, usize, Vec<Item>, bool),
     Failed(Feed, String),
     Error(String),
+    #[cfg(target_os = "macos")]
     RequestToken(u64),
+    #[cfg(target_os = "macos")]
     SdkToken(u64, String),
+    #[cfg(target_os = "macos")]
     Sdk(serde_json::Value),
     Profile(Item),
     UserInfo(Item),
@@ -311,10 +314,18 @@ pub struct Snapshot {
 }
 // Keep the first five IDs stable for existing settings.
 pub const FONTS: [&str; 16] = [
-    "Avenir Next",
-    "Helvetica Neue",
+    if cfg!(windows) {
+        "Inter"
+    } else {
+        "Avenir Next"
+    },
+    if cfg!(windows) {
+        "Calibri"
+    } else {
+        "Helvetica Neue"
+    },
     "Georgia",
-    "Menlo",
+    if cfg!(windows) { "Consolas" } else { "Menlo" },
     "Verdana",
     "Avenir",
     "Baskerville",
@@ -346,6 +357,15 @@ impl Prefs {
         crate::spotify::DIRECT.store(self.direct, std::sync::atomic::Ordering::Relaxed);
     }
     fn path() -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            Some(
+                PathBuf::from(std::env::var_os("APPDATA")?)
+                    .join("Monify")
+                    .join("settings.json"),
+            )
+        }
+        #[cfg(target_os = "macos")]
         Some(
             PathBuf::from(std::env::var_os("HOME")?)
                 .join("Library/Application Support/Monify Studio/settings.json"),

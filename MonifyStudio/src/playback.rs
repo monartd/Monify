@@ -3,6 +3,7 @@ use super::*;
 impl Studio {
     // Only a click in the device picker may replace the built-in player.
     fn reset_player(&mut self) {
+        #[cfg(target_os = "macos")]
         if self.bus.1.is_some() && self.browser.is_none() {
             mac::stop();
         }
@@ -19,6 +20,15 @@ impl Studio {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) fn start_player(&mut self) {
+        self.reset_player();
+        // Restoring the session must not open another application on startup.
+        if self.pending_play.is_some() && self.bus.1.is_some() {
+            self.start_browser()
+        }
+    }
+    #[cfg(target_os = "macos")]
     pub(super) fn start_player(&mut self) {
         self.reset_player();
         self.starting = Some(Instant::now());

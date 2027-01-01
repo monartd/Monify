@@ -1,7 +1,10 @@
 // Spotify OAuth, catalog and playback controls. The official SDK owns streamed audio.
+#[cfg(windows)]
+use crate::mac::{open as windows_open, set_generic_password};
 use crate::model::{Bus, Device, Event, Feed, Item, Kind, Source};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Url, blocking::Client};
+#[cfg(target_os = "macos")]
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
@@ -9,7 +12,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
-    process::Command,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -49,7 +51,12 @@ fn id(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 pub fn open(url: &str) -> bool {
-    Command::new("/usr/bin/open")
+    #[cfg(windows)]
+    {
+        windows_open(url)
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/open")
         .arg(url)
         .spawn()
         .is_ok_and(|mut child| {
@@ -350,6 +357,7 @@ pub fn link(term: &str) -> Option<Source> {
 pub enum Action {
     Read(Feed, usize),
     UserImage(String),
+    #[cfg(target_os = "macos")]
     Token(u64),
     BrowserToken(mpsc::SyncSender<String>),
     Profile,
@@ -375,8 +383,20 @@ pub type Handle = mpsc::Sender<Action>;
 const SERVICE: &str = "app.kidrosse.monify.studio.spotify";
 const NETWORK: &str = "Spotify’a ulaşılamadı. İnternet bağlantını kontrol et.";
 pub const EXPIRED: &str = "Spotify izninin süresi doldu. Tekrar giriş yap.";
+#[cfg(windows)]
+const STORE_ERROR: &str = "Windows oturumu kaydedilemedi. Tekrar giriş gerekebilir.";
+#[cfg(windows)]
+fn saved() -> Result<Option<String>, String> {
+    crate::mac::load(SERVICE, CLIENT_ID)
+}
+#[cfg(windows)]
+fn forget() -> Result<(), String> {
+    crate::mac::forget(SERVICE, CLIENT_ID)
+}
+#[cfg(target_os = "macos")]
 const STORE_ERROR: &str =
     "Oturum Anahtar Zinciri’ne kaydedilemedi. Yeniden açtığında giriş gerekebilir.";
+#[cfg(target_os = "macos")]
 fn saved() -> Result<Option<String>, String> {
     match get_generic_password(SERVICE, CLIENT_ID) {
         Ok(data) => String::from_utf8(data)
@@ -386,6 +406,7 @@ fn saved() -> Result<Option<String>, String> {
         Err(_) => Err("Mac’in Anahtar Zinciri açılamadı.".into()),
     }
 }
+#[cfg(target_os = "macos")]
 fn forget() -> Result<(), String> {
     match delete_generic_password(SERVICE, CLIENT_ID) {
         Ok(()) => Ok(()),
@@ -742,6 +763,7 @@ fn api(c: &Client, auth: &str, device: &str, action: &Action, b: &Bus) -> Result
             }
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
         Action::Token(key) => {
             b.send(Event::SdkToken(*key, auth.to_owned()));
             return Ok(());
@@ -969,9 +991,11 @@ fn next_action(rx: &mpsc::Receiver<Action>, pending: &mut VecDeque<Action>) -> O
         .iter()
         .position(|a| matches!(a, Action::Close | Action::Logout))
         .or_else(|| {
-            pending
-                .iter()
-                .position(|a| matches!(a, Action::Token(_) | Action::BrowserToken(_)))
+            pending.iter().position(|a| match a {
+                #[cfg(target_os = "macos")]
+                Action::Token(_) => true,
+                _ => matches!(a, Action::BrowserToken(_)),
+            })
         })
         // Keep transport commands and their target in order, ahead of catalog reads.
         .or_else(|| {
@@ -1044,6 +1068,7 @@ fn serve(b: &Bus, rx: mpsc::Receiver<Action>, restore: bool) -> Result<(), Strin
             }
             match action {
                 Action::Read(f, _) => b.send(Event::Failed(f, e)),
+                #[cfg(target_os = "macos")]
                 Action::Token(k) => b.send(Event::SdkToken(k, String::new())),
                 Action::BrowserToken(_) => (), // Dropping the reply closes the receiver.
                 Action::Play(_) | Action::Resume => b.send(Event::PlaybackFailed {
@@ -1294,6 +1319,7 @@ mod tests {
         assert!(query(&f, 1000).is_err());
     }
     #[test]
+    #[cfg(target_os = "macos")]
     fn sdk_sign_in_precedes_library_fetches_without_reordering_controls() {
         let (tx, rx) = mpsc::channel();
         let mut pending = VecDeque::new();
@@ -1301,6 +1327,7 @@ mod tests {
             Action::Profile,
             Action::Target("mac".into()),
             Action::Resume,
+            #[cfg(target_os = "macos")]
             Action::Token(1),
         ] {
             tx.send(a).unwrap();
@@ -1402,6 +1429,7 @@ mod tests {
     }
     #[test]
     #[ignore = "uses a separate disposable macOS Keychain item"]
+    #[cfg(target_os = "macos")]
     fn keychain_round_trip() {
         let service = format!("{}.test.{}", SERVICE, random());
         set_generic_password(&service, "test", b"temporary").unwrap();

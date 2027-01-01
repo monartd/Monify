@@ -367,7 +367,9 @@ fn sign_in_targets_only_monify_even_with_an_active_connect_device() {
         active: true,
     }]));
     app.events(&mut ctx);
-    assert!(app.starting.is_some() && app.logged && app.missing_scope);
+    assert!(app.logged && app.missing_scope);
+    // Only the embedded macOS player starts on sign-in. Windows waits for play.
+    assert_eq!(app.starting.is_some(), cfg!(target_os = "macos"));
     assert!(app.browser.is_none() && app.remote.is_none());
     assert!(
         rx.try_iter()
@@ -925,6 +927,13 @@ fn eq_edits_enable_the_live_processor_and_apply_the_selected_effect() {
     app.prefs.preamp = -7.5;
     app.deck.apply(&app.prefs);
     assert_eq!(app.deck.eq.preamp_db(), -7.5);
+    #[cfg(windows)]
+    {
+        click(&mut h, &mut app, 1215., 115.);
+        assert!(!app.prefs.eq && app.monitor.is_none());
+        click(&mut h, &mut app, 1215., 115.);
+        assert!(app.prefs.eq && app.monitor.is_none());
+    }
 }
 
 #[test]
@@ -1033,6 +1042,14 @@ fn changing_an_effect_updates_the_current_output_without_a_song_restart() {
     assert!(measure(&mut processor) < 0.001);
 
     click(&mut h, &mut app, 1215., 115.);
+    #[cfg(windows)]
+    {
+        // A browser track cannot control a macOS tap. Release the synthetic
+        // monitor explicitly after checking the disabled control.
+        assert!(app.monitor.as_ref().is_some_and(|m| !m.stopping()));
+        assert!(measure(&mut processor) < 0.001);
+        app.stop_monitor();
+    }
     assert!(app.monitor.as_ref().is_none_or(output::Monitor::stopping));
     assert!(measure(&mut processor) > 0.099);
     assert_eq!(app.deck.current, Some(item(1)));

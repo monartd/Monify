@@ -1,28 +1,42 @@
 //! Session-only monitoring of the default Mac stereo output. No streaming
 //! player integration. Only a click on the EQ power button can start a session.
-use rustify_audio::eq::{EqConfig, EqShared, StereoProcessor};
+use rustify_audio::eq::{EqConfig, EqShared};
 use std::{
-    ffi::c_void,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        mpsc::Sender,
     },
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    thread::JoinHandle,
 };
 
+#[cfg(target_os = "macos")]
+use {
+    rustify_audio::eq::StereoProcessor,
+    std::{
+        ffi::c_void,
+        sync::mpsc::RecvTimeoutError,
+        time::{Duration, Instant},
+    },
+};
+#[cfg(target_os = "macos")]
 const RECEIVED: u32 = 1;
 const SIGNAL: u32 = 2;
 const CHANGED: u32 = 4;
+#[cfg(target_os = "macos")]
 const INVALID: u32 = 8;
+#[cfg(target_os = "macos")]
 const ROUTE_CHANGED: u32 = 16;
+#[cfg(target_os = "macos")]
 const NO_SIGNAL: &str = "Ses alınamadı. Sistem sesi iznini ve çıkışı kontrol et.";
+#[cfg(target_os = "macos")]
 const FORMAT: &str = "Bu çıkış desteklenmiyor. Stereo kulaklık veya hoparlör seç.";
 const PERMISSION: &str = "Mac çıkışı başlatılamadı. Sistem sesi iznini kontrol et.";
 
+#[cfg(target_os = "macos")]
 type Render = unsafe extern "C" fn(*mut c_void, *mut [f32; 2], u32) -> u32;
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn monify_monitor_open(handle: *mut *mut c_void, rate: *mut f64) -> i32;
     fn monify_monitor_start(handle: *mut c_void, render: Render, context: *mut c_void) -> bool;
@@ -30,6 +44,7 @@ unsafe extern "C" {
     fn monify_monitor_close(handle: *mut c_void);
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" fn render(ctx: *mut c_void, data: *mut [f32; 2], count: u32) -> u32 {
     // The sole IOProc owns this processor until AudioDeviceStop returns.
     // The C adapter always supplies a private, bounded array of stereo frames.
@@ -39,20 +54,24 @@ unsafe extern "C" fn render(ctx: *mut c_void, data: *mut [f32; 2], count: u32) -
     (u32::from(signal) * SIGNAL) | (u32::from(changed) * CHANGED)
 }
 
+#[cfg(target_os = "macos")]
 struct Device(*mut c_void);
 
+#[cfg(target_os = "macos")]
 impl Drop for Device {
     fn drop(&mut self) {
         unsafe { monify_monitor_close(self.0) };
     }
 }
 
+#[cfg(target_os = "macos")]
 struct Watch {
     last_io: Instant,
     last_signal: Option<Instant>,
     started: Instant,
 }
 
+#[cfg(target_os = "macos")]
 impl Watch {
     fn new(now: Instant) -> Self {
         Self {
@@ -91,6 +110,7 @@ impl Watch {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn run(eq: Arc<EqShared>, flags: Arc<AtomicU32>, stop: Receiver<()>) -> Result<(), &'static str> {
     // Drop the device (stop & unregister IOProc) before freeing its context.
     let mut processor;
@@ -127,7 +147,13 @@ pub(super) struct Monitor {
     stopping: bool,
 }
 
+#[cfg(any(test, target_os = "macos"))]
+use std::{
+    sync::mpsc::{self, Receiver},
+    thread,
+};
 impl Monitor {
+    #[cfg(target_os = "macos")]
     pub fn start(config: EqConfig) -> Self {
         Self::spawn(config, run)
     }
@@ -140,6 +166,7 @@ impl Monitor {
         })
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn spawn(
         mut config: EqConfig,
         task: impl FnOnce(Arc<EqShared>, Arc<AtomicU32>, Receiver<()>) -> Result<(), &'static str>
@@ -205,7 +232,7 @@ impl Monitor {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use crate::model::Prefs;

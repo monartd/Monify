@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod ambient;
 mod appearance;
 mod browser;
@@ -8,6 +9,10 @@ mod keys;
 mod lang;
 mod library;
 mod lyrics;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(windows)]
+#[path = "windows.rs"]
 mod mac;
 mod model;
 mod output;
@@ -16,12 +21,16 @@ mod preferences;
 mod preview;
 mod profiles;
 mod scroll;
+#[cfg(windows)]
+mod setup;
 mod shuffle;
 mod spotify;
 mod style;
 mod transition;
 mod typography;
 mod ui;
+#[cfg(any(windows, test))]
+mod updater;
 
 use model::*;
 use rust_glass::prelude::*;
@@ -62,6 +71,8 @@ struct Results {
 }
 type Background = (appearance::BackgroundKey, ImageId);
 struct Studio {
+    #[cfg(windows)]
+    updates: updater::Updates,
     prefs: Prefs,
     deck: Deck,
     mix: shuffle::Mix,
@@ -243,6 +254,8 @@ impl Studio {
             library_access: Default::default(),
             pending_saves: HashSet::new(),
             return_after_consent: None,
+            #[cfg(windows)]
+            updates: Default::default(),
             last_notice: None,
             next_sync: None,
             starting: None,
@@ -300,6 +313,7 @@ impl Studio {
         self.session = Some(spotify::connect(self.bus.clone(), restore));
     }
     fn action(&mut self, a: Action) {
+        #[cfg(target_os = "macos")]
         if self.bus.1.is_some() && self.remote.is_none() && self.browser.is_none() {
             if let Action::Volume(percent) = &a {
                 if self.ready {
@@ -468,6 +482,7 @@ impl Studio {
         self.pending_play = None;
         self.awaiting = None;
         if t.file() {
+            #[cfg(target_os = "macos")]
             if self.bus.1.is_some() && self.browser.is_none() {
                 mac::dismiss_prompt();
             }
@@ -700,11 +715,13 @@ impl Studio {
                         }
                     }
                 }
+                #[cfg(target_os = "macos")]
                 Event::RequestToken(request) => {
                     if self.logged && self.browser.is_none() && self.remote.is_none() {
                         self.action(Action::Token(request))
                     }
                 }
+                #[cfg(target_os = "macos")]
                 Event::SdkToken(request, access) => {
                     if self.logged
                         && self.bus.1.is_some()
@@ -714,6 +731,7 @@ impl Studio {
                         mac::respond(request, access)
                     }
                 }
+                #[cfg(target_os = "macos")]
                 Event::Sdk(v) => {
                     if self.browser.is_none() {
                         self.sdk(v)
@@ -934,6 +952,7 @@ impl Studio {
                     self.login_started = None;
                     self.eq_preview = None;
                     self.stop_monitor();
+                    #[cfg(target_os = "macos")]
                     if self.logged && self.bus.1.is_some() {
                         mac::stop()
                     }
@@ -1158,6 +1177,7 @@ impl Studio {
 }
 impl Drop for Studio {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
         if self.logged && self.bus.1.is_some() {
             mac::stop()
         }
@@ -1171,7 +1191,7 @@ impl Drop for Studio {
 }
 impl App for Studio {
     fn transparent_window(&self) -> bool {
-        true
+        !cfg!(windows)
     }
     fn corner_radius(&self) -> f32 {
         f32::from(self.prefs.glass[4]) * 0.28
@@ -1184,6 +1204,10 @@ impl App for Studio {
         [0.88, 1., 1.13][self.prefs.size]
     }
     fn close_requested(&mut self, _: &mut Context) -> bool {
+        #[cfg(windows)]
+        if self.updates.exiting {
+            return true;
+        }
         if self.prefs.minimize {
             mac::window(1);
             false
@@ -1191,6 +1215,15 @@ impl App for Studio {
             true
         }
     }
+    #[cfg(windows)]
+    fn host_window(&mut self, w: std::sync::Arc<rust_glass::winit::window::Window>) {
+        mac::attach(w)
+    }
+    #[cfg(windows)]
+    fn media_key(&mut self, n: i32) {
+        self.bus.send(Event::Media(n))
+    }
+    #[cfg(target_os = "macos")]
     fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         mac::title(window)
     }
@@ -1206,7 +1239,10 @@ impl App for Studio {
         self.prefs.network();
         self.bus.1 = ctx.waker();
         if self.bus.1.is_some() {
+            #[cfg(target_os = "macos")]
             mac::media(self.bus.clone());
+            #[cfg(windows)]
+            self.updates.start(ctx);
             self.images = Some(image_worker(self.bus.clone()));
             if !self.prefs.guest {
                 self.sign_in(true)
@@ -1249,9 +1285,25 @@ impl App for Studio {
             clip: full,
             mask: 0,
         });
+        #[cfg(windows)]
+        self.updates.draw(ctx, skin, &self.prefs);
     }
 }
+#[cfg(windows)]
+fn app_icon() -> Option<rust_glass::WindowIcon> {
+    image::load_from_memory(include_bytes!("../assets/MonifyMark@2x.png"))
+        .ok()
+        .map(|i| rust_glass::WindowIcon {
+            width: i.width(),
+            height: i.height(),
+            rgba: i.into_rgba8().into_raw(),
+        })
+}
 fn main() -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(result) = setup::entry() {
+        return result;
+    }
     let arg = std::env::args().nth(1);
     if arg.as_deref() == Some("--preview") {
         return preview::render();
@@ -1259,9 +1311,15 @@ fn main() -> Result<(), String> {
     let options = Options {
         title: "Monify".into(),
         size: (1434., 860.),
-        min_size: (890., 615.),
+        min_size: if cfg!(windows) {
+            (800., 520.)
+        } else {
+            (890., 615.)
+        },
+        #[cfg(windows)]
+        icon: app_icon(),
         app_id: "app.kidrosse.monify.studio".into(),
-        low_power: true,
+        low_power: !cfg!(windows),
         ..Default::default()
     };
     run(options, Studio::new(Prefs::load()))
